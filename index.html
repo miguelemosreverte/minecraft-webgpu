@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebGPU Raymarching Landscape</title>
+    <style>
+        body { margin: 0; }
+        canvas { display: block; }
+        #stats {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            color: white;
+            font-family: monospace;
+            font-size: 14px;
+            text-align: right;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="webgpu-canvas"></canvas>
+    <div id="stats">
+        <div id="fps">FPS: 0</div>
+        <div id="player-pos">Player: X:0 Y:0 Z:0</div>
+        <div id="target-pos">Target: X:0 Y:0 Z:0</div>
+        <div id="terrain-debug" style="color: yellow;">Terrain: 0.0 | MaxTerrain: 0.0</div>
+    </div>
+
+    <script type="module">
+        // Stats Display
+        const fpsElem = document.querySelector("#fps");
+        const playerPosElem = document.querySelector("#player-pos");
+        const targetPosElem = document.querySelector("#target-pos");
+        const terrainDebugElem = document.querySelector("#terrain-debug");
+        let lastTime = performance.now();
+        let frameCount = 0;
+        let targetPosition = { x: 0, y: 0, z: 0 };
+        let terrainDebugInfo = { terrain: 0, maxTerrain: 0 };
+
+        function updateFPS() {
+            const currentTime = performance.now();
+            frameCount++;
+            if (currentTime - lastTime > 1000) {
+                fpsElem.textContent = `FPS: ${frameCount}`;
+                frameCount = 0;
+                lastTime = currentTime;
+            }
+        }
+
+        function updatePositionDisplay(camera) {
+            playerPosElem.textContent = `Player: X:${camera.pos.x.toFixed(1)} Y:${camera.pos.y.toFixed(1)} Z:${camera.pos.z.toFixed(1)}`;
+            targetPosElem.textContent = `Target: X:${targetPosition.x.toFixed(1)} Y:${targetPosition.y.toFixed(1)} Z:${targetPosition.z.toFixed(1)}`;
+            terrainDebugElem.textContent = `Terrain at pos: ${terrainDebugInfo.terrain.toFixed(1)} | MaxTerrain: ${terrainDebugInfo.maxTerrain.toFixed(1)}`;
+        }
+
+        // Main WebGPU Logic
+        async function main() {
+            if (!navigator.gpu) {
+                throw new Error("WebGPU not supported on this browser.");
+            }
+
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) {
+                throw new Error("No appropriate GPUAdapter found.");
+            }
+
+            const device = await adapter.requestDevice();
+
+            const canvas = document.querySelector("#webgpu-canvas");
+            const context = canvas.getContext("webgpu");
+            const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+            context.configure({
+                device: device,
+                format: canvasFormat,
+            });
+
+            const wgsl = `
+                struct Uniforms {
+                    resolution: vec2<f32>,
+                    time: f32,
+                    _padding1: f32,
+                    camera_pos: vec4<f32>,
+                    camera_mat_col0: vec4<f32>,
+                    camera_mat_col1: vec4<f32>,
+                    camera_mat_col2: vec4<f32>,
+                    fire_pos: vec4<f32>,
+                };
+
+                @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+                // --- Noise Functions ---
+                fn hash(p: vec2<f32>) -> f32 {
+                    let h = dot(p, vec2<f32>(127.1, 311.7));
+                    return fract(sin(h) * 43758.5453123);
+                }
+
+                fn noise(p: vec2<f32>) -> f32 {
+                    let i = floor(p);
+                    let f = fract(p);
+                    let u = f * f * (3.0 - 2.0 * f);
+
+                    let a = hash(i + vec2<f32>(0.0, 0.0));
+                    let b = hash(i + vec2<f32>(1.0, 0.0));
+                    let c = hash(i + vec2<f32>(0.0, 1.0));
+                    let d = hash(i + vec2<f32>(1.0, 1.0));
+
+                    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+                }
+
+                // --- SDFs (Signed Distance Functions) ---
+                fn map_terrain(p: vec3<f32>) -> f32 {
+                    let p_xz = p.xz * 0.02;  // Larger scale terrain
+                    let height = (noise(p_xz) * 0.5 + noise(p_xz * 2.0) * 0.25 + noise(p_xz * 4.0) * 0.125) * 30.0;
+                    return p.y - height;
+                }
+
+                fn map_clouds(p: vec3<f32>) -> f32 {
+                    let p_xz = p.xz * 0.02 + uniforms.time * 0.02;
+                    let cloud_noise = noise(p_xz) * 0.6 + noise(p_xz * 2.5) * 0.4;
+                    let cloud_height = 50.0;
+                    let cloud_thickness = 8.0;
+                    let dist_to_layer = abs(p.y - cloud_height) - cloud_thickness * 0.5;
+                    let cloud_density = smoothstep(0.3, 0.7, cloud_noise);
+                    return mix(dist_to_layer + cloud_thickness, dist_to_layer, cloud_density);
+                }
+
+                fn map(p: vec3<f32>) -> f32 {
+                    let terrain = map_terrain(p);
+                    let clouds = map_clouds(p);
+                    return min(terrain, clouds);
+                }
+
+                // --- Lighting & Normals ---
+                fn get_normal(p: vec3<f32>) -> vec3<f32> {
+                    let e = vec2<f32>(0.001, 0.0);
+                    let n = vec3<f32>(
+                        map(p + e.xyy) - map(p - e.xyy),
+                        map(p + e.yxy) - map(p - e.yxy),
+                        map(p + e.yyx) - map(p - e.yyx)
+                    );
+                    return normalize(n);
+                }
+
+                fn soft_shadow(ro: vec3<f32>, rd: vec3<f32>, k: f32) -> f32 {
+                    var res = 1.0;
+                    var t = 0.01;
+                    for (var i = 0; i < 50; i = i + 1) {
+                        let h = map(ro + rd * t);
+                        if (h < 0.001) {
+                            return 0.0;
+                        }
+                        res = min(res, k * h / t);
+                        t = t + h;
+                    }
+                    return res;
+                }
+
+                // --- Raymarching ---
+                fn raymarch(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                    var t = 0.0;
+                    for (var i = 0; i < 200; i = i + 1) {
+                        let p = ro + rd * t;
+                        let d = map(p);
+                        if (abs(d) < 0.001) {
+                            return t;
+                        }
+                        t = t + abs(d) * 0.9;  // Step conservatively
+                        if (t > 400.0) {
+                            break;
+                        }
+                    }
+                    return -1.0;
+                }
+
+                @vertex
+                fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+                    var x: f32;
+                    var y: f32;
+                    
+                    // Create two triangles that form a full-screen quad
+                    // Triangle 1: (-1,1), (3,1), (-1,-3)
+                    // Triangle 2: continuation of the strip
+                    if (in_vertex_index == 0u) {
+                        x = -1.0;
+                        y = 1.0;
+                    } else if (in_vertex_index == 1u || in_vertex_index == 3u) {
+                        x = 3.0;
+                        y = 1.0;
+                    } else {
+                        x = -1.0;
+                        y = -3.0;
+                    }
+                    
+                    return vec4<f32>(x, y, 0.0, 1.0);
+                }
+
+                @fragment
+                fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
+                    let uv = frag_coord.xy / uniforms.resolution;
+                    let ro = uniforms.camera_pos.xyz;
+
+                    let camera_mat = mat3x3<f32>(
+                        uniforms.camera_mat_col0.xyz,
+                        uniforms.camera_mat_col1.xyz,
+                        uniforms.camera_mat_col2.xyz
+                    );
+                    let aspect = uniforms.resolution.x / uniforms.resolution.y;
+                    let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                    let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+
+                    let t = raymarch(ro, rd);
+
+                    // Sky Color
+                    let sun_dir = normalize(vec3<f32>(0.8, 0.4, -0.2));
+                    var sky_color = vec3<f32>(0.5, 0.7, 1.0) - max(rd.y, 0.0) * 0.3;
+                    let sun_glow = pow(max(dot(rd, sun_dir), 0.0), 20.0);
+                    sky_color += sun_glow * vec3<f32>(1.0, 0.8, 0.5);
+
+
+                    if (t > 0.0) {
+                        let p = ro + rd * t;
+                        let normal = get_normal(p);
+                        let shadow = soft_shadow(p + normal * 0.01, sun_dir, 32.0);
+
+                        // Material
+                        var material_color = vec3<f32>(0.7, 0.7, 0.7); // Default stone
+                        if (map_terrain(p) < map_clouds(p)) {
+                             // Terrain
+                            let green = vec3<f32>(0.2, 0.6, 0.2);
+                            let brown = vec3<f32>(0.4, 0.3, 0.2);
+                            let rock = vec3<f32>(0.5, 0.5, 0.5);
+                            let steepness = 1.0 - normal.y;
+                            material_color = mix(green, brown, min(steepness * 1.5, 1.0));
+                            material_color = mix(material_color, rock, min(steepness * steepness * 2.0, 1.0));
+                        } else {
+                            // Clouds
+                            material_color = vec3<f32>(1.0, 1.0, 1.0);
+                        }
+
+
+                        // Lighting
+                        var final_color = vec3<f32>(0.0, 0.0, 0.0);
+                        let ambient = 0.1;
+
+                        // Sun Light
+                        let sun_diffuse = max(dot(normal, sun_dir), 0.0);
+                        final_color += material_color * (sun_diffuse * shadow + ambient);
+
+                        // Fire Light
+                        let fire_color = vec3<f32>(1.0, 0.5, 0.1);
+                        let fire_vec = uniforms.fire_pos.xyz - p;
+                        let fire_dist = length(fire_vec);
+                        if (fire_dist > 0.001) {
+                            let fire_dir = fire_vec / fire_dist;
+                            let fire_attenuation = 1.0 / (1.0 + 0.1 * fire_dist * fire_dist);
+                            let fire_diffuse = max(dot(normal, fire_dir), 0.0);
+                            let fire_shadow = soft_shadow(p + normal * 0.01, fire_dir, 16.0);
+                            final_color += material_color * fire_color * fire_diffuse * fire_attenuation * fire_shadow;
+                        }
+
+                        // Fog
+                        let fog_density = 0.01;
+                        let fog_amount = 1.0 - exp(-t * fog_density);
+
+                        return vec4<f32>(mix(final_color, sky_color, fog_amount), 1.0);
+                    }
+
+                    return vec4<f32>(sky_color, 1.0);
+                }
+            `;
+
+            const shaderModule = device.createShaderModule({
+                code: wgsl,
+            });
+
+            const pipeline = device.createRenderPipeline({
+                layout: "auto",
+                vertex: {
+                    module: shaderModule,
+                    entryPoint: "vs_main",
+                },
+                fragment: {
+                    module: shaderModule,
+                    entryPoint: "fs_main",
+                    targets: [{
+                        format: canvasFormat
+                    }]
+                }
+            });
+
+            const uniformBufferSize = (20 + 4) * 4; // 96 bytes
+            const uniformBuffer = device.createBuffer({
+                size: uniformBufferSize,
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+
+            const bindGroup = device.createBindGroup({
+                layout: pipeline.getBindGroupLayout(0),
+                entries: [{
+                    binding: 0,
+                    resource: {
+                        buffer: uniformBuffer
+                    }
+                }]
+            });
+
+            let camera = {
+                pos: { x: -863.0, y: 50.0, z: 169.0 },  // Spawn higher to be safe
+                yaw: 0, // Looking along X axis
+                pitch: -0.1, // Look slightly down
+                velocity: { x: 0, y: 0, z: 0 },
+                isGrounded: false,
+            };
+
+            const keys = {};
+            window.addEventListener("keydown", (e) => keys[e.key.toLowerCase()] = true);
+            window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
+
+            canvas.addEventListener('click', () => {
+                canvas.requestPointerLock();
+            });
+
+            let mouseDelta = { x: 0, y: 0 };
+            document.addEventListener('pointerlockchange', () => {
+                if (document.pointerLockElement === canvas) {
+                    document.addEventListener("mousemove", updateMouse, false);
+                } else {
+                    document.removeEventListener("mousemove", updateMouse, false);
+                }
+            });
+
+            function updateMouse(e) {
+                mouseDelta.x += e.movementX;
+                mouseDelta.y += e.movementY;
+            }
+
+            // Noise function to match GPU terrain
+            function getTerrainHeight(x, z) {
+                // Hash function that matches GPU's hash function
+                function hash2d(px, pz) {
+                    const dot = px * 127.1 + pz * 311.7;
+                    const sinValue = Math.sin(dot);
+                    const scaled = sinValue * 43758.5453123;
+                    return scaled - Math.floor(scaled);
+                }
+                
+                // Noise function matching GPU implementation exactly
+                function noise2d(px, pz) {
+                    const ix = Math.floor(px);
+                    const iz = Math.floor(pz);
+                    const fx = px - ix;
+                    const fz = pz - iz;
+                    
+                    // Smooth interpolation (matching GPU)
+                    const ux = fx * fx * (3.0 - 2.0 * fx);
+                    const uz = fz * fz * (3.0 - 2.0 * fz);
+                    
+                    const a = hash2d(ix + 0.0, iz + 0.0);
+                    const b = hash2d(ix + 1.0, iz + 0.0);
+                    const c = hash2d(ix + 0.0, iz + 1.0);
+                    const d = hash2d(ix + 1.0, iz + 1.0);
+                    
+                    // Mix function matching GPU
+                    const ab = a + (b - a) * ux;
+                    const cd = c + (d - c) * ux;
+                    return ab + (cd - ab) * uz;
+                }
+                
+                // Match the GPU terrain generation EXACTLY
+                const p_xz_x = x * 0.02;  // Match larger scale terrain
+                const p_xz_z = z * 0.02;
+                
+                const octave1 = noise2d(p_xz_x, p_xz_z) * 0.5;
+                const octave2 = noise2d(p_xz_x * 2.0, p_xz_z * 2.0) * 0.25;
+                const octave3 = noise2d(p_xz_x * 4.0, p_xz_z * 4.0) * 0.125;
+                
+                const combinedNoise = octave1 + octave2 + octave3;
+                const finalHeight = combinedNoise * 30.0;  // Taller mountains
+                
+                // Small bias to account for calculation differences
+                return finalHeight + 0.5;
+            }
+
+            function updateCamera(deltaTime) {
+                // Mouse look
+                const lookSpeed = 0.003;
+                camera.yaw += mouseDelta.x * lookSpeed;
+                camera.pitch += mouseDelta.y * lookSpeed;
+                mouseDelta = { x: 0, y: 0 }; // Reset delta
+
+                // Clamp pitch
+                camera.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, camera.pitch));
+
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+
+                const right = {
+                    x: Math.sin(camera.yaw),
+                    y: 0,
+                    z: -Math.cos(camera.yaw)
+                };
+
+                // Horizontal movement
+                const speed = 0.5;
+                const walk_forward = { x: Math.cos(camera.yaw), z: Math.sin(camera.yaw) };
+                
+                if (keys['w']) {
+                    camera.pos.x -= walk_forward.x * speed;
+                    camera.pos.z -= walk_forward.z * speed;
+                }
+                if (keys['s']) {
+                    camera.pos.x += walk_forward.x * speed;
+                    camera.pos.z += walk_forward.z * speed;
+                }
+                if (keys['a']) {
+                    camera.pos.x -= right.x * speed;
+                    camera.pos.z -= right.z * speed;
+                }
+                if (keys['d']) {
+                    camera.pos.x += right.x * speed;
+                    camera.pos.z += right.z * speed;
+                }
+                
+                // SIMPLE SOLUTION: Just don't go below a minimum height
+                // Since we can't accurately calculate terrain on CPU, just stay above ground level
+                const MIN_HEIGHT = 20.0; // Minimum height above "sea level"
+                const playerHeight = 1.7;
+                
+                // Gravity and jump
+                const gravity = -30.0;
+                const jumpVelocity = 12.0;
+                const jetpackForce = 35.0;
+                
+                // Simple grounded check based on minimum height
+                const groundLevel = MIN_HEIGHT;
+                camera.isGrounded = (camera.pos.y <= groundLevel + 0.5);
+                
+                // Handle jump and jetpack
+                if (keys[' ']) {
+                    if (camera.isGrounded) {
+                        camera.velocity.y = jumpVelocity;
+                    } else {
+                        // Jetpack when holding space in air
+                        camera.velocity.y += jetpackForce * deltaTime;
+                        camera.velocity.y = Math.min(camera.velocity.y, 15.0);
+                    }
+                } else if (!camera.isGrounded) {
+                    // Apply gravity
+                    camera.velocity.y += gravity * deltaTime;
+                }
+                
+                // Update vertical position
+                camera.pos.y += camera.velocity.y * deltaTime;
+                
+                // ABSOLUTE MINIMUM HEIGHT - Never go below this
+                if (camera.pos.y < MIN_HEIGHT) {
+                    camera.pos.y = MIN_HEIGHT;
+                    if (camera.velocity.y < 0) {
+                        camera.velocity.y = 0;
+                    }
+                    camera.isGrounded = true;
+                }
+                
+                // Store debug info
+                terrainDebugInfo.terrain = MIN_HEIGHT;
+                terrainDebugInfo.maxTerrain = camera.pos.y;
+            }
+
+            let fire = {
+                pos: { x: 0, y: 0, z: 0 },
+                base_pos: { x: 5, y: 0, z: 2 },
+            };
+
+            function updateFire(time) {
+                fire.pos.x = fire.base_pos.x + Math.sin(time * 2.0) * 0.1;
+                fire.pos.y = fire.base_pos.y + Math.cos(time * 1.5) * 0.2 + 0.2;
+                fire.pos.z = fire.base_pos.z + Math.cos(time * 2.2) * 0.1;
+            }
+
+            let lastFrameTime = 0;
+            
+            function render(time) {
+                const timeSeconds = time / 1000;
+                const deltaTime = Math.min((time - lastFrameTime) / 1000, 0.1); // Cap at 0.1s to prevent huge jumps
+                lastFrameTime = time;
+                
+                updateFPS();
+                updateCamera(deltaTime);
+                updateFire(timeSeconds);
+                
+                // Calculate target position (where the player is looking)
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+                
+                // Simple raycast to find intersection point
+                let rayDistance = 0;
+                let maxDistance = 200;
+                let hitPoint = null;
+                
+                // Basic raymarch in JavaScript to find what we're looking at
+                for (let i = 0; i < 100; i++) {
+                    const testX = camera.pos.x + forward.x * rayDistance;
+                    const testY = camera.pos.y + forward.y * rayDistance;
+                    const testZ = camera.pos.z + forward.z * rayDistance;
+                    
+                    // Simple terrain height check (approximation)
+                    const terrainHeight = Math.sin(testX * 0.05) * 5 + Math.sin(testZ * 0.05) * 5 - 5;
+                    
+                    if (testY <= terrainHeight || rayDistance > maxDistance) {
+                        hitPoint = { x: testX, y: testY, z: testZ };
+                        break;
+                    }
+                    
+                    rayDistance += 2.0; // Step size
+                }
+                
+                if (hitPoint) {
+                    targetPosition = hitPoint;
+                } else {
+                    // If no hit, just project forward
+                    targetPosition.x = camera.pos.x + forward.x * maxDistance;
+                    targetPosition.y = camera.pos.y + forward.y * maxDistance;
+                    targetPosition.z = camera.pos.z + forward.z * maxDistance;
+                }
+                
+                updatePositionDisplay(camera);
+
+                // Camera matrix calculation uses the same forward vector
+                const right = { x: Math.sin(camera.yaw), y: 0, z: -Math.cos(camera.yaw) };
+                const up = {
+                    x: -Math.cos(camera.yaw) * Math.sin(camera.pitch),
+                    y: Math.cos(camera.pitch),
+                    z: -Math.sin(camera.yaw) * Math.sin(camera.pitch)
+                };
+
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+
+                const uniformData = new Float32Array(24); // 96 bytes
+                uniformData.set([canvas.width, canvas.height], 0); // resolution
+                uniformData.set([timeSeconds], 2); // time
+
+                uniformData.set([camera.pos.x, camera.pos.y, camera.pos.z, 0], 4); // camera_pos
+
+                uniformData.set([right.x, right.y, right.z, 0], 8); // camera_mat_col0
+                uniformData.set([up.x, up.y, up.z, 0], 12); // camera_mat_col1
+                uniformData.set([forward.x, forward.y, forward.z, 0], 16); // camera_mat_col2
+
+                uniformData.set([fire.pos.x, fire.pos.y, fire.pos.z, 0], 20); // fire_pos
+
+                device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+
+                const encoder = device.createCommandEncoder();
+                const pass = encoder.beginRenderPass({
+                    colorAttachments: [{
+                        view: context.getCurrentTexture().createView(),
+                        loadOp: "clear",
+                        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                        storeOp: "store",
+                    }]
+                });
+                pass.setPipeline(pipeline);
+                pass.setBindGroup(0, bindGroup);
+                pass.draw(3);
+                pass.end();
+
+                device.queue.submit([encoder.finish()]);
+
+                requestAnimationFrame(render);
+            }
+
+            requestAnimationFrame(render);
+        }
+
+        main().catch(err => {
+            console.error(err);
+            const errorDiv = document.createElement('div');
+            errorDiv.innerHTML = `
+                <h1 style="color: red;">Error</h1>
+                <p>${err.message}</p>
+                <p>Please ensure your browser supports WebGPU and it is enabled.</p>
+            `;
+            document.body.innerHTML = '';
+            document.body.appendChild(errorDiv);
+        });
+    </script>
+</body>
+</html>
