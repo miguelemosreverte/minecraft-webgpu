@@ -50,13 +50,41 @@
             font-size: 10px;
             color: #aaa;
         }
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 20px;
+            pointer-events: none;
+            z-index: 1000;
+        }
+        #crosshair::before,
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(255, 255, 255, 0.8);
+        }
+        #crosshair::before {
+            width: 2px;
+            height: 20px;
+            left: 9px;
+        }
+        #crosshair::after {
+            width: 20px;
+            height: 2px;
+            top: 9px;
+        }
     </style>
 </head>
 <body>
     <canvas id="webgpu-canvas"></canvas>
+    <div id="crosshair"></div>
     <div id="stats">
         <div id="fps">FPS: 0</div>
         <div id="player-pos">Player: X:0 Y:0 Z:0</div>
+        <div id="target-pos">Target: X:0 Y:0 Z:0</div>
         <div id="chunks">Chunks: 0</div>
     </div>
     <div id="controls">
@@ -76,10 +104,10 @@
         <hr style="margin: 10px 0; border-color: #444;">
         <div>🔧 Render Mode</div>
         <label style="display: block; margin: 5px 0;">
-            <input type="radio" name="render-mode" value="sdf" checked> SDF Raymarching
+            <input type="radio" name="render-mode" value="sdf"> SDF Raymarching
         </label>
         <label style="display: block; margin: 5px 0;">
-            <input type="radio" name="render-mode" value="voxel"> Direct Voxel
+            <input type="radio" name="render-mode" value="voxel" checked> Direct Voxel
         </label>
     </div>
 
@@ -93,6 +121,7 @@
         // Stats
         const fpsElem = document.querySelector("#fps");
         const playerPosElem = document.querySelector("#player-pos");
+        const targetPosElem = document.querySelector("#target-pos");
         const chunksElem = document.querySelector("#chunks");
         const sunSlider = document.querySelector("#sun-slider");
         const sunTimeElem = document.querySelector("#sun-time");
@@ -111,7 +140,7 @@
         });
         
         // Render mode control
-        let renderMode = 0; // 0=SDF, 1=Direct Voxel
+        let renderMode = 1; // 0=SDF, 1=Direct Voxel (default to Direct Voxel)
         document.querySelectorAll('input[name="render-mode"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
                 renderMode = e.target.value === 'voxel' ? 1 : 0;
@@ -768,8 +797,8 @@
             // Camera and controls - start above terrain in CENTER of world
             let camera = {
                 pos: { x: WORLD_SIZE * VOXEL_SIZE / 2, y: 25, z: WORLD_SIZE * VOXEL_SIZE / 2 },  // Center of world, 25 units up
-                yaw: 0,
-                pitch: -0.3,  // Look slightly down
+                yaw: 0,  // Looking north (towards positive Z)
+                pitch: -0.8,  // Look more down towards ground
                 velocity: { x: 0, y: 0, z: 0 },
             };
             
@@ -795,6 +824,56 @@
             function updateMouse(e) {
                 mouseDelta.x += e.movementX;
                 mouseDelta.y += e.movementY;
+            }
+
+            // Raycast to find target position
+            function raycastTarget() {
+                // Calculate ray direction from camera center
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+                
+                // Simple raycast - check every 0.1 units up to 100 units
+                const maxDist = 100;
+                const stepSize = 0.1;
+                
+                for (let t = 0; t < maxDist; t += stepSize) {
+                    const testPos = {
+                        x: camera.pos.x - forward.x * t,
+                        y: camera.pos.y - forward.y * t,
+                        z: camera.pos.z - forward.z * t
+                    };
+                    
+                    // Convert to voxel coordinates
+                    const voxelX = Math.floor(testPos.x / VOXEL_SIZE);
+                    const voxelY = Math.floor(testPos.y / VOXEL_SIZE);
+                    const voxelZ = Math.floor(testPos.z / VOXEL_SIZE);
+                    
+                    // Check bounds
+                    if (voxelX >= 0 && voxelX < WORLD_SIZE &&
+                        voxelY >= 0 && voxelY < WORLD_SIZE &&
+                        voxelZ >= 0 && voxelZ < WORLD_SIZE) {
+                        
+                        // For now, just check if Y is below terrain height
+                        // (This is a simplified check - ideally we'd check the actual voxel data)
+                        const terrainHeight = 10 + 
+                            5 * Math.sin(voxelX * 0.1) * Math.sin(voxelZ * 0.1) +
+                            3 * Math.sin(voxelX * 0.05) * Math.cos(voxelZ * 0.05);
+                        
+                        if (voxelY < terrainHeight) {
+                            return testPos;
+                        }
+                    }
+                }
+                
+                // If no hit, return max distance point
+                return {
+                    x: camera.pos.x - forward.x * maxDist,
+                    y: camera.pos.y - forward.y * maxDist,
+                    z: camera.pos.z - forward.z * maxDist
+                };
             }
 
             function updateCamera(deltaTime) {
@@ -859,6 +938,10 @@
                     posText += ` [BOUNDARY]`;
                 }
                 playerPosElem.textContent = posText;
+                
+                // Update target position
+                const target = raycastTarget();
+                targetPosElem.textContent = `Target: X:${target.x.toFixed(1)} Y:${target.y.toFixed(1)} Z:${target.z.toFixed(1)}`;
             }
 
             let lastFrameTime = 0;
