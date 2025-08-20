@@ -384,15 +384,20 @@
                     let tDelta = vec3<f32>(${VOXEL_SIZE}) / abs(rd);
                     
                     var t = 0.0;
+                    var firstStep = true;
                     
                     for (var i = 0; i < 512; i++) {
-                        // Check current voxel
-                        if (all(voxelPos >= vec3<i32>(0)) && all(voxelPos < vec3<i32>(${WORLD_SIZE}))) {
-                            let voxelType = textureLoad(voxelData, voxelPos).r;
-                            if (voxelType > 0u) {
-                                return t;
+                        // Only check voxel after we've stepped (not the starting voxel)
+                        if (!firstStep) {
+                            if (all(voxelPos >= vec3<i32>(0)) && all(voxelPos < vec3<i32>(${WORLD_SIZE}))) {
+                                let voxelType = textureLoad(voxelData, voxelPos).r;
+                                if (voxelType > 0u) {
+                                    // Return the distance to where we entered this voxel
+                                    return max(t, 0.01); // Ensure we're not at origin
+                                }
                             }
                         }
+                        firstStep = false;
                         
                         // Find next voxel
                         if (tMax.x < tMax.y) {
@@ -795,10 +800,12 @@
             });
 
             // Camera and controls - start above terrain in CENTER of world
+            const startPos = { x: WORLD_SIZE * VOXEL_SIZE / 2, y: 25, z: WORLD_SIZE * VOXEL_SIZE / 2 };
+            
             let camera = {
-                pos: { x: WORLD_SIZE * VOXEL_SIZE / 2, y: 25, z: WORLD_SIZE * VOXEL_SIZE / 2 },  // Center of world, 25 units up
-                yaw: 0,  // Looking north (towards positive Z)
-                pitch: -0.8,  // Look more down towards ground
+                pos: startPos,
+                yaw: 0,  // Looking straight ahead
+                pitch: 1.0,  // Try positive pitch to look down (about 57 degrees)
                 velocity: { x: 0, y: 0, z: 0 },
             };
             
