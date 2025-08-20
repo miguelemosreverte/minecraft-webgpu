@@ -357,15 +357,33 @@
                     return sampleSDF(p);
                 }
 
-                // Get normal from SDF - more accurate version
+                // Get normal - different for voxels vs SDF
                 fn getNormal(p: vec3<f32>) -> vec3<f32> {
-                    let e = 0.0001; // Smaller epsilon for better accuracy
-                    let n = vec3<f32>(
-                        map(p + vec3<f32>(e, 0.0, 0.0)) - map(p - vec3<f32>(e, 0.0, 0.0)),
-                        map(p + vec3<f32>(0.0, e, 0.0)) - map(p - vec3<f32>(0.0, e, 0.0)),
-                        map(p + vec3<f32>(0.0, 0.0, e)) - map(p - vec3<f32>(0.0, 0.0, e))
-                    );
-                    return normalize(n);
+                    if (uniforms.render_mode > 0.5) {
+                        // For voxels, determine which face we hit
+                        let voxelCenter = floor(p / ${VOXEL_SIZE}) * ${VOXEL_SIZE} + vec3<f32>(${VOXEL_SIZE} * 0.5);
+                        let toCenter = p - voxelCenter;
+                        let absToCenter = abs(toCenter);
+                        
+                        // Find which face is closest
+                        let halfSize = ${VOXEL_SIZE} * 0.5;
+                        if (absToCenter.x > absToCenter.y && absToCenter.x > absToCenter.z) {
+                            return vec3<f32>(sign(toCenter.x), 0.0, 0.0);
+                        } else if (absToCenter.y > absToCenter.z) {
+                            return vec3<f32>(0.0, sign(toCenter.y), 0.0);
+                        } else {
+                            return vec3<f32>(0.0, 0.0, sign(toCenter.z));
+                        }
+                    } else {
+                        // SDF normal calculation
+                        let e = 0.0001;
+                        let n = vec3<f32>(
+                            map(p + vec3<f32>(e, 0.0, 0.0)) - map(p - vec3<f32>(e, 0.0, 0.0)),
+                            map(p + vec3<f32>(0.0, e, 0.0)) - map(p - vec3<f32>(0.0, e, 0.0)),
+                            map(p + vec3<f32>(0.0, 0.0, e)) - map(p - vec3<f32>(0.0, 0.0, e))
+                        );
+                        return normalize(n);
+                    }
                 }
 
                 // Direct voxel raymarching - DDA algorithm
