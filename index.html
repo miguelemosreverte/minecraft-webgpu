@@ -367,7 +367,13 @@
                     let v11 = mix(v011, v111, frac.x);
                     let v0 = mix(v00, v10, frac.y);
                     let v1 = mix(v01, v11, frac.y);
-                    let result = mix(v0, v1, frac.z);
+                    var result = mix(v0, v1, frac.z);
+                    
+                    // Add small bias to prevent oscillation at edges/corners
+                    // When SDF is very close to zero, push it slightly negative to ensure stable surface
+                    if (abs(result) < 0.01) {
+                        result = result - 0.001;
+                    }
                     
                     return result; // Already in world units from compute shader
                 }
