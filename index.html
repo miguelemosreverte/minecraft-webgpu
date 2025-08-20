@@ -263,12 +263,14 @@
                     
                     // If still no voxel found (shouldn't happen with radius 10), use a fallback
                     if (minDist >= 999999.0) {
-                        // Estimate distance based on height
-                        minDist = abs(worldPosInVoxels.y - 10.0);
+                        // Return a large but reasonable distance
+                        // This prevents black patches by ensuring we always have a valid SDF
+                        minDist = 10.0; // 10 voxels distance
                     }
                     
-                    // Convert to world units
-                    return minDist * ${VOXEL_SIZE};
+                    // Convert to world units and clamp to reasonable range
+                    // This prevents infinite or invalid distances that cause black patches
+                    return clamp(minDist * ${VOXEL_SIZE}, -5.0, 5.0);
                 }
                 
                 @compute @workgroup_size(4, 4, 4)
@@ -483,20 +485,24 @@
                 
                 // SDF raymarching with debug
                 fn raymarchSDF(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
-                    var t = 0.01;
+                    // Start with a small random-like offset based on ray direction to break up patterns
+                    var t = 0.01 + fract(dot(rd, vec3<f32>(12.9898, 78.233, 45.164))) * 0.001;
                     let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
                     
-                    for (var i = 0; i < 256; i++) {
+                    for (var i = 0; i < 512; i++) { // Increase iterations for distant views
                         let p = ro + rd * t;
                         let d = map(p);
                         
-                        // Hit detection
-                        if (abs(d) < 0.001) {
+                        // Adaptive hit detection based on distance traveled
+                        let threshold = 0.0001 + t * 0.00001; // Slightly relax threshold at distance
+                        if (abs(d) < threshold) {
                             return t;
                         }
                         
-                        // Step forward by the distance (standard sphere tracing)
-                        t = t + abs(d) * 0.9;
+                        // More conservative stepping to avoid overshooting
+                        // Reduce step multiplier when far from camera
+                        let stepMultiplier = select(0.9, 0.7, t > 50.0);
+                        t = t + max(abs(d) * stepMultiplier, 0.0001);
                         
                         if (t > maxDist) {
                             break;
@@ -871,25 +877,62 @@
                 const key = e.key.toLowerCase();
                 
                 // Toggle auto-movement with arrow keys (ignore if Shift is pressed)
+                // Three states: up, neutral (stopped), down
                 if (!e.shiftKey) {
                     if (e.key === 'ArrowUp') {
-                        autoMove.up = !autoMove.up;
-                        if (autoMove.up) autoMove.down = false; // Cancel opposite direction
+                        if (autoMove.down) {
+                            // Going down -> stop
+                            autoMove.down = false;
+                            autoMove.up = false;
+                        } else if (autoMove.up) {
+                            // Going up -> stop
+                            autoMove.up = false;
+                        } else {
+                            // Stopped -> go up
+                            autoMove.up = true;
+                        }
                         return;
                     }
                     if (e.key === 'ArrowDown') {
-                        autoMove.down = !autoMove.down;
-                        if (autoMove.down) autoMove.up = false; // Cancel opposite direction
+                        if (autoMove.up) {
+                            // Going up -> stop
+                            autoMove.up = false;
+                            autoMove.down = false;
+                        } else if (autoMove.down) {
+                            // Going down -> stop
+                            autoMove.down = false;
+                        } else {
+                            // Stopped -> go down
+                            autoMove.down = true;
+                        }
                         return;
                     }
                     if (e.key === 'ArrowLeft') {
-                        autoMove.left = !autoMove.left;
-                        if (autoMove.left) autoMove.right = false; // Cancel opposite direction
+                        if (autoMove.right) {
+                            // Going right -> stop
+                            autoMove.right = false;
+                            autoMove.left = false;
+                        } else if (autoMove.left) {
+                            // Going left -> stop
+                            autoMove.left = false;
+                        } else {
+                            // Stopped -> go left
+                            autoMove.left = true;
+                        }
                         return;
                     }
                     if (e.key === 'ArrowRight') {
-                        autoMove.right = !autoMove.right;
-                        if (autoMove.right) autoMove.left = false; // Cancel opposite direction
+                        if (autoMove.left) {
+                            // Going left -> stop
+                            autoMove.left = false;
+                            autoMove.right = false;
+                        } else if (autoMove.right) {
+                            // Going right -> stop
+                            autoMove.right = false;
+                        } else {
+                            // Stopped -> go right
+                            autoMove.right = true;
+                        }
                         return;
                     }
                 }
