@@ -117,7 +117,7 @@
         const WORLD_SIZE = 256;  // World is 256x256x256 voxels
         const CHUNK_SIZE = 32;   // Each chunk is 32x32x32 voxels
         const VOXEL_SIZE = 0.5;  // Each voxel is 0.5 meters
-        const SDF_RESOLUTION = 64; // SDF texture resolution per chunk
+        const SDF_RESOLUTION = 256; // SDF texture resolution - match world size
 
         // Stats
         const fpsElem = document.querySelector("#fps");
@@ -196,7 +196,7 @@
 
             // Create SDF texture (stores distance field)
             const sdfTexture = device.createTexture({
-                size: [SDF_RESOLUTION * 8, SDF_RESOLUTION * 8, SDF_RESOLUTION * 8], // 8x8x8 chunks
+                size: [SDF_RESOLUTION, SDF_RESOLUTION, SDF_RESOLUTION], // Direct mapping to world
                 format: 'r32float',  // Use r32float which is supported for storage
                 dimension: '3d',
                 usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
@@ -226,49 +226,45 @@
                 fn calculateSDF(worldPosInVoxels: vec3<f32>) -> f32 {
                     let voxelPos = vec3<i32>(floor(worldPosInVoxels));
                     
-                    var minDist = 999999.0;
-                    var foundVoxel = false;
-                    
-                    // Check current voxel first
+                    // Check if we're inside a solid voxel
                     if (sampleVoxel(voxelPos) > 0u) {
-                        // We're inside a solid voxel
-                        // Find distance to nearest edge
+                        // We're inside a solid voxel - return negative distance to nearest edge
                         let localPos = worldPosInVoxels - vec3<f32>(voxelPos);
                         let toEdge = min(localPos, vec3<f32>(1.0) - localPos);
-                        minDist = -min(toEdge.x, min(toEdge.y, toEdge.z));
-                        foundVoxel = true;
-                    } else {
-                        // We're in empty space, find nearest solid voxel
-                        let searchRadius = 3;
-                        for (var dx = -searchRadius; dx <= searchRadius; dx++) {
-                            for (var dy = -searchRadius; dy <= searchRadius; dy++) {
-                                for (var dz = -searchRadius; dz <= searchRadius; dz++) {
-                                    let checkPos = voxelPos + vec3<i32>(dx, dy, dz);
-                                    let voxelType = sampleVoxel(checkPos);
+                        let edgeDist = min(toEdge.x, min(toEdge.y, toEdge.z));
+                        return -edgeDist * ${VOXEL_SIZE};
+                    }
+                    
+                    // We're in empty space - find distance to nearest solid voxel
+                    var minDist = 999999.0;
+                    
+                    // Increase search radius for better coverage
+                    let searchRadius = 10;
+                    for (var dx = -searchRadius; dx <= searchRadius; dx++) {
+                        for (var dy = -searchRadius; dy <= searchRadius; dy++) {
+                            for (var dz = -searchRadius; dz <= searchRadius; dz++) {
+                                let checkPos = voxelPos + vec3<i32>(dx, dy, dz);
+                                
+                                if (sampleVoxel(checkPos) > 0u) {
+                                    // Calculate proper distance to voxel box
+                                    let voxelCenter = vec3<f32>(checkPos) + vec3<f32>(0.5);
+                                    let toVoxel = abs(worldPosInVoxels - voxelCenter) - vec3<f32>(0.5);
                                     
-                                    if (voxelType > 0u) {
-                                        // Calculate distance to this voxel's box
-                                        let voxelMin = vec3<f32>(checkPos);
-                                        let voxelMax = voxelMin + vec3<f32>(1.0);
-                                        
-                                        // Point to box distance
-                                        let d = max(voxelMin - worldPosInVoxels, vec3<f32>(0.0)) + 
-                                                max(worldPosInVoxels - voxelMax, vec3<f32>(0.0));
-                                        let dist = length(d);
-                                        
-                                        if (dist < minDist) {
-                                            minDist = dist;
-                                            foundVoxel = true;
-                                        }
-                                    }
+                                    // Proper box distance
+                                    let outsideDist = length(max(toVoxel, vec3<f32>(0.0)));
+                                    let insideDist = min(max(toVoxel.x, max(toVoxel.y, toVoxel.z)), 0.0);
+                                    let dist = outsideDist + insideDist;
+                                    
+                                    minDist = min(minDist, dist);
                                 }
                             }
                         }
                     }
                     
-                    // If no voxels found, estimate distance to ground
-                    if (!foundVoxel) {
-                        minDist = worldPosInVoxels.y - 10.0;
+                    // If still no voxel found (shouldn't happen with radius 10), use a fallback
+                    if (minDist >= 999999.0) {
+                        // Estimate distance based on height
+                        minDist = abs(worldPosInVoxels.y - 10.0);
                     }
                     
                     // Convert to world units
@@ -281,7 +277,7 @@
                     
                     // Convert SDF position to voxel coordinates
                     // SDF resolution maps to world size
-                    let voxelPos = vec3<f32>(sdfPos) * (f32(${WORLD_SIZE}) / f32(${SDF_RESOLUTION * 8}));
+                    let voxelPos = vec3<f32>(sdfPos) * (f32(${WORLD_SIZE}) / f32(${SDF_RESOLUTION}));
                     
                     // Calculate and store SDF value (returns world units)
                     let sdf = calculateSDF(voxelPos);
@@ -335,14 +331,14 @@
                     }
                     
                     let normalized = pos / worldSize; // 0-1 range
-                    let texCoord = normalized * f32(${SDF_RESOLUTION * 8} - 1);
+                    let texCoord = normalized * f32(${SDF_RESOLUTION} - 1);
                     
                     // Get the integer and fractional parts for interpolation
                     let iCoord = vec3<i32>(floor(texCoord));
                     let frac = fract(texCoord);
                     
                     // Clamp coordinates
-                    let maxCoord = ${SDF_RESOLUTION * 8} - 1;
+                    let maxCoord = ${SDF_RESOLUTION} - 1;
                     let c000 = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
                     let c100 = clamp(iCoord + vec3<i32>(1, 0, 0), vec3<i32>(0), vec3<i32>(maxCoord));
                     let c010 = clamp(iCoord + vec3<i32>(0, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
@@ -801,9 +797,9 @@
             });
 
             // Run compute shader to generate initial SDF
-            const sdfSize = SDF_RESOLUTION * 8; // 512
+            const sdfSize = SDF_RESOLUTION; // 256
             const workgroupSize = 4;
-            const dispatchSize = Math.ceil(sdfSize / workgroupSize); // 128
+            const dispatchSize = Math.ceil(sdfSize / workgroupSize); // 64
             
             console.log("Running compute shader to generate SDF...");
             console.log(`SDF texture size: ${sdfSize}x${sdfSize}x${sdfSize}`);
