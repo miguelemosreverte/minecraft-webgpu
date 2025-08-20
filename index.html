@@ -414,11 +414,23 @@
                         // Use larger epsilon near surfaces to avoid sampling issues at corners
                         let dist = abs(map(p));
                         let e = max(0.0001, dist * 0.01);
-                        let n = vec3<f32>(
+                        var n = vec3<f32>(
                             map(p + vec3<f32>(e, 0.0, 0.0)) - map(p - vec3<f32>(e, 0.0, 0.0)),
                             map(p + vec3<f32>(0.0, e, 0.0)) - map(p - vec3<f32>(0.0, e, 0.0)),
                             map(p + vec3<f32>(0.0, 0.0, e)) - map(p - vec3<f32>(0.0, 0.0, e))
                         );
+                        
+                        // For extremely small gradients (grazing angles), use tetrahedron technique
+                        let gradLength = length(n);
+                        if (gradLength < 0.001) {
+                            // Fallback to tetrahedron normal calculation for better stability
+                            let k = vec2<f32>(1.0, -1.0) * 0.5773 * e;
+                            n = k.xyy * map(p + k.xyy) + 
+                                k.yyx * map(p + k.yyx) + 
+                                k.yxy * map(p + k.yxy) + 
+                                k.xxx * map(p + k.xxx);
+                        }
+                        
                         return normalize(n);
                     }
                 }
@@ -491,6 +503,7 @@
                     var t = 0.01 + fract(dot(rd, vec3<f32>(12.9898, 78.233, 45.164))) * 0.001;
                     let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
                     
+                    var lastD = 999999.0;
                     for (var i = 0; i < 512; i++) { // Increase iterations for distant views
                         let p = ro + rd * t;
                         let d = map(p);
@@ -500,6 +513,14 @@
                         if (abs(d) < threshold) {
                             return t;
                         }
+                        
+                        // Detect if we're slipping along a surface (grazing angle)
+                        // If distance isn't decreasing much, we might be parallel to surface
+                        if (i > 0 && abs(d) < 0.01 && abs(d - lastD) < 0.0001) {
+                            // Force a hit to prevent see-through at grazing angles
+                            return t;
+                        }
+                        lastD = d;
                         
                         // More conservative stepping to avoid overshooting
                         // Reduce step multiplier when far from camera
