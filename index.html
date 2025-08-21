@@ -629,12 +629,26 @@
                 
                 // Sample SDF from all chunks in the grid
                 fn sampleSDF(pos: vec3<f32>) -> f32 {
+                    let chunkSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    
+                    // Find which chunk coordinate this position is closest to
+                    let chunkCoord = round(pos / chunkSize);
+                    
+                    // Only check the chunk we're in and immediate neighbors (3x3 area)
+                    // This dramatically reduces texture lookups from N*N to just 9
                     var minDist = 999999.0;
                     let halfGrid = i32(uniforms.chunk_grid_size) / 2;
                     
-                    // Loop through all chunks in the grid
-                    for (var cx = -halfGrid; cx <= halfGrid; cx++) {
-                        for (var cz = -halfGrid; cz <= halfGrid; cz++) {
+                    for (var dx = -1; dx <= 1; dx++) {
+                        for (var dz = -1; dz <= 1; dz++) {
+                            let cx = i32(chunkCoord.x) + dx;
+                            let cz = i32(chunkCoord.z) + dz;
+                            
+                            // Skip chunks outside the grid
+                            if (cx < -halfGrid || cx > halfGrid || cz < -halfGrid || cz > halfGrid) {
+                                continue;
+                            }
+                            
                             let dist = sampleSDFChunk(pos, f32(cx), f32(cz));
                             minDist = min(minDist, dist);
                         }
