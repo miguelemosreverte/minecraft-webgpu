@@ -486,17 +486,72 @@
                 usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
             });
 
-            // Compute shader for voxel → SDF conversion
-            const computeShaderCode = `
+            // Compute shader for voxel generation
+            const voxelGenerateShaderCode = `
+                struct ChunkInfo {
+                    chunkOffset: vec2<f32>, // x, z chunk coordinates
+                    padding: vec2<f32>,
+                }
+                
+                @group(0) @binding(0) var voxelData: texture_storage_3d<r32uint, write>;
+                @group(0) @binding(2) var<uniform> chunkInfo: ChunkInfo;
+                
+                // Simple hash function for noise
+                fn hash2(p: vec2<f32>) -> f32 {
+                    let h = dot(p, vec2<f32>(127.1, 311.7));
+                    return fract(sin(h) * 43758.5453123);
+                }
+                
+                // Generate terrain height based on world coordinates
+                fn getTerrainHeight(worldX: f32, worldZ: f32) -> i32 {
+                    // Multi-octave noise for interesting terrain
+                    let scale1 = 0.05;
+                    let scale2 = 0.1;
+                    let scale3 = 0.2;
+                    
+                    let h1 = sin(worldX * scale1) * sin(worldZ * scale1);
+                    let h2 = sin(worldX * scale2) * cos(worldZ * scale2) * 0.5;
+                    let h3 = sin(worldX * scale3 + worldZ * 0.15) * 0.25;
+                    
+                    let height = 32.0 + (h1 * 8.0 + h2 * 4.0 + h3 * 2.0);
+                    return i32(height);
+                }
+                
+                // Generate voxel type based on world position
+                fn generateVoxel(localPos: vec3<i32>, chunkX: f32, chunkZ: f32) -> u32 {
+                    // Convert to world coordinates
+                    let worldX = f32(localPos.x) + chunkX * f32(${WORLD_SIZE});
+                    let worldZ = f32(localPos.z) + chunkZ * f32(${WORLD_SIZE});
+                    let worldY = localPos.y;
+                    
+                    let terrainHeight = getTerrainHeight(worldX, worldZ);
+                    
+                    if (worldY < terrainHeight - 3) {
+                        return 3u; // Stone
+                    } else if (worldY < terrainHeight) {
+                        return 2u; // Dirt
+                    } else if (worldY == terrainHeight) {
+                        return 1u; // Grass
+                    }
+                    return 0u; // Air
+                }
+                @compute @workgroup_size(4, 4, 4)
+                fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+                    let voxelPos = vec3<i32>(global_id);
+                    
+                    if (any(voxelPos >= vec3<i32>(${WORLD_SIZE}))) {
+                        return;
+                    }
+                    
+                    let voxelType = generateVoxel(voxelPos, chunkInfo.chunkOffset.x, chunkInfo.chunkOffset.y);
+                    textureStore(voxelData, voxelPos, vec4<u32>(voxelType, 0u, 0u, 0u));
+                }
+            `;
+            
+            // Create SDF calculation shader
+            const sdfCalculateShaderCode = `
                 @group(0) @binding(0) var voxelData: texture_storage_3d<r32uint, read>;
                 @group(0) @binding(1) var sdfData: texture_storage_3d<r32float, write>;
-                
-                // Convert voxel coordinates to SDF coordinates
-                fn voxelToSDF(voxelPos: vec3<i32>) -> vec3<i32> {
-                    // Each chunk of 32 voxels maps to 64 SDF samples
-                    let scale = f32(${SDF_RESOLUTION}) / f32(${CHUNK_SIZE});
-                    return vec3<i32>(vec3<f32>(voxelPos) * scale);
-                }
                 
                 // Sample voxel data with bounds checking
                 fn sampleVoxel(pos: vec3<i32>) -> u32 {
@@ -571,15 +626,33 @@
                 }
             `;
 
-            const computeShaderModule = device.createShaderModule({
-                code: computeShaderCode,
+            const voxelGenerateShaderModule = device.createShaderModule({
+                code: voxelGenerateShaderCode,
+            });
+            
+            const sdfCalculateShaderModule = device.createShaderModule({
+                code: sdfCalculateShaderCode,
             });
 
-            // Create compute pipeline
-            const computePipeline = device.createComputePipeline({
+            // Create chunk info uniform buffer
+            const chunkInfoBuffer = device.createBuffer({
+                size: 16, // 2 floats for chunk x,z + 2 floats padding
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+            
+            // Create compute pipelines for both passes
+            const generateVoxelsPipeline = device.createComputePipeline({
                 layout: 'auto',
                 compute: {
-                    module: computeShaderModule,
+                    module: voxelGenerateShaderModule,
+                    entryPoint: 'main',
+                },
+            });
+            
+            const calculateSDFPipeline = device.createComputePipeline({
+                layout: 'auto',
+                compute: {
+                    module: sdfCalculateShaderModule,
                     entryPoint: 'main',
                 },
             });
@@ -602,6 +675,37 @@
                 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
                 @group(0) @binding(1) var sdfData: texture_storage_3d<r32float, read>;
                 @group(0) @binding(2) var voxelData: texture_storage_3d<r32uint, read>;
+                
+                // Generate terrain height based on world coordinates (matches compute shader)
+                fn getTerrainHeightWorld(worldX: i32, worldZ: i32) -> i32 {
+                    // Multi-octave noise for interesting terrain
+                    let fx = f32(worldX);
+                    let fz = f32(worldZ);
+                    let scale1 = 0.05;
+                    let scale2 = 0.1;
+                    let scale3 = 0.2;
+                    
+                    let h1 = sin(fx * scale1) * sin(fz * scale1);
+                    let h2 = sin(fx * scale2) * cos(fz * scale2) * 0.5;
+                    let h3 = sin(fx * scale3 + fz * 0.15) * 0.25;
+                    
+                    let height = 32.0 + (h1 * 8.0 + h2 * 4.0 + h3 * 2.0);
+                    return i32(height);
+                }
+                
+                // Get voxel type at world position (for direct voxel rendering)
+                fn getVoxelTypeAtWorldPos(worldX: i32, worldY: i32, worldZ: i32) -> u32 {
+                    let terrainHeight = getTerrainHeightWorld(worldX, worldZ);
+                    
+                    if (worldY < terrainHeight - 3) {
+                        return 3u; // Stone
+                    } else if (worldY < terrainHeight) {
+                        return 2u; // Dirt
+                    } else if (worldY == terrainHeight) {
+                        return 1u; // Grass
+                    }
+                    return 0u; // Air
+                }
 
                 // Sample the SDF texture for a single chunk at given offset
                 fn sampleSDFChunk(pos: vec3<f32>, chunkOffsetX: f32, chunkOffsetZ: f32) -> f32 {
@@ -820,7 +924,7 @@
                     
                     // Calculate t values to next voxel boundaries (in local space)
                     let voxelBoundary = vec3<f32>(voxelPos) * ${VOXEL_SIZE} + vec3<f32>(select(vec3<f32>(0.0), vec3<f32>(${VOXEL_SIZE}), step > vec3<i32>(0)));
-                    var tMax = (voxelBoundary - localRo) / rd;
+                    var tMaxVoxel = (voxelBoundary - localRo) / rd;
                     let tDelta = vec3<f32>(${VOXEL_SIZE}) / abs(rd);
                     
                     var t = 0.0;
@@ -830,7 +934,10 @@
                         // Only check voxel after we've stepped (not the starting voxel)
                         if (!firstStep) {
                             if (all(voxelPos >= vec3<i32>(0)) && all(voxelPos < vec3<i32>(${WORLD_SIZE}))) {
-                                let voxelType = textureLoad(voxelData, voxelPos).r;
+                                // Generate voxel type based on world position for unique terrain per chunk
+                                let worldVoxelX = voxelPos.x + i32(chunkX * f32(${WORLD_SIZE}));
+                                let worldVoxelZ = voxelPos.z + i32(chunkZ * f32(${WORLD_SIZE}));
+                                let voxelType = getVoxelTypeAtWorldPos(worldVoxelX, voxelPos.y, worldVoxelZ);
                                 if (voxelType > 0u) {
                                     // Return the distance to where we entered this voxel
                                     return max(t, 0.01); // Ensure we're not at origin
@@ -840,24 +947,24 @@
                         firstStep = false;
                         
                         // Find next voxel
-                        if (tMax.x < tMax.y) {
-                            if (tMax.x < tMax.z) {
-                                t = tMax.x;
-                                tMax.x = tMax.x + tDelta.x;
+                        if (tMaxVoxel.x < tMaxVoxel.y) {
+                            if (tMaxVoxel.x < tMaxVoxel.z) {
+                                t = tMaxVoxel.x;
+                                tMaxVoxel.x = tMaxVoxel.x + tDelta.x;
                                 voxelPos.x = voxelPos.x + step.x;
                             } else {
-                                t = tMax.z;
-                                tMax.z = tMax.z + tDelta.z;
+                                t = tMaxVoxel.z;
+                                tMaxVoxel.z = tMaxVoxel.z + tDelta.z;
                                 voxelPos.z = voxelPos.z + step.z;
                             }
                         } else {
-                            if (tMax.y < tMax.z) {
-                                t = tMax.y;
-                                tMax.y = tMax.y + tDelta.y;
+                            if (tMaxVoxel.y < tMaxVoxel.z) {
+                                t = tMaxVoxel.y;
+                                tMaxVoxel.y = tMaxVoxel.y + tDelta.y;
                                 voxelPos.y = voxelPos.y + step.y;
                             } else {
-                                t = tMax.z;
-                                tMax.z = tMax.z + tDelta.z;
+                                t = tMaxVoxel.z;
+                                tMaxVoxel.z = tMaxVoxel.z + tDelta.z;
                                 voxelPos.z = voxelPos.z + step.z;
                             }
                         }
@@ -1399,67 +1506,62 @@
             // Store generateChunkTerrain in window scope so ChunkManager can use it
             window.generateChunkTerrain = generateChunkTerrain;
             
-            // Create bind groups first (needed by uploadChunkToGPU)
-            const computeBindGroup = device.createBindGroup({
-                layout: computePipeline.getBindGroupLayout(0),
+            // Create bind groups for compute pipelines
+            const voxelGenerateBindGroup = device.createBindGroup({
+                layout: generateVoxelsPipeline.getBindGroupLayout(0),
+                entries: [
+                    { binding: 0, resource: voxelTexture.createView() },
+                    { binding: 2, resource: { buffer: chunkInfoBuffer } },
+                ],
+            });
+            
+            const sdfCalculateBindGroup = device.createBindGroup({
+                layout: calculateSDFPipeline.getBindGroupLayout(0),
                 entries: [
                     { binding: 0, resource: voxelTexture.createView() },
                     { binding: 1, resource: sdfTexture.createView() },
                 ],
             });
             
-            // Initialize world with terrain (center chunk at 0,0)
-            const initWorldData = generateChunkTerrain(0, 0);
-            chunkManager.setChunk(0, 0, initWorldData);
-            console.log(`World bounds: 0-${WORLD_SIZE * VOXEL_SIZE} in world units`);
+            // Function to regenerate terrain when grid size changes
+            window.mergeChunksToGPU = function() {
+                // Since we can only store one chunk worth of data in our textures,
+                // we'll generate the center chunk (0,0) and let each chunk in the grid
+                // use procedural generation based on world coordinates
+                const centerX = 0;
+                const centerZ = 0;
+                
+                // Update chunk info uniform buffer with center chunk coordinates
+                device.queue.writeBuffer(chunkInfoBuffer, 0, new Float32Array([centerX, centerZ, 0, 0]));
+                
+                const encoder = device.createCommandEncoder();
+                
+                // First pass: Generate voxels on GPU for center chunk
+                const voxelPass = encoder.beginComputePass();
+                voxelPass.setPipeline(generateVoxelsPipeline);
+                voxelPass.setBindGroup(0, voxelGenerateBindGroup);
+                const voxelWorkgroups = Math.ceil(WORLD_SIZE / 4);
+                voxelPass.dispatchWorkgroups(voxelWorkgroups, voxelWorkgroups, voxelWorkgroups);
+                voxelPass.end();
+                
+                // Second pass: Calculate SDF from voxels
+                const sdfPass = encoder.beginComputePass();
+                sdfPass.setPipeline(calculateSDFPipeline);
+                sdfPass.setBindGroup(0, sdfCalculateBindGroup);
+                const sdfWorkgroups = Math.ceil(SDF_RESOLUTION / 4);
+                sdfPass.dispatchWorkgroups(sdfWorkgroups, sdfWorkgroups, sdfWorkgroups);
+                sdfPass.end();
+                
+                device.queue.submit([encoder.finish()]);
+                
+                console.log(`Regenerated terrain for center chunk, grid ${chunkGridSize}x${chunkGridSize} uses procedural generation`);
+            };
             
-            // For now, we'll just use the center chunk data for all instances
-            // The shader will offset the sampling based on chunk position
-            const centerChunkData = generateChunkTerrain(0, 0);
-            chunkManager.setChunk(0, 0, centerChunkData);
+            // Generate initial terrain for center chunk
+            window.mergeChunksToGPU();
             
-            // Upload center chunk data (will be used by all instances with offsets)
-            device.queue.writeTexture(
-                { texture: voxelTexture },
-                centerChunkData,
-                { bytesPerRow: WORLD_SIZE * 4, rowsPerImage: WORLD_SIZE },
-                [WORLD_SIZE, WORLD_SIZE, WORLD_SIZE]
-            );
+            console.log(`Generated initial terrain and SDF`);
             
-            // Generate initial SDF
-            const encoder = device.createCommandEncoder();
-            const pass = encoder.beginComputePass();
-            pass.setPipeline(computePipeline);
-            pass.setBindGroup(0, computeBindGroup);
-            const workgroupCount = Math.ceil(SDF_RESOLUTION / 4);
-            pass.dispatchWorkgroups(workgroupCount, workgroupCount, workgroupCount);
-            pass.end();
-            device.queue.submit([encoder.finish()]);
-            
-            console.log(`Uploaded center chunk to GPU`);
-
-            // Run compute shader to generate initial SDF
-            const sdfSize = SDF_RESOLUTION; // 256
-            const workgroupSize = 4;
-            const dispatchSize = Math.ceil(sdfSize / workgroupSize); // 64
-            
-            console.log("Running compute shader to generate SDF...");
-            console.log(`SDF texture size: ${sdfSize}x${sdfSize}x${sdfSize}`);
-            console.log(`Workgroup size: ${workgroupSize}x${workgroupSize}x${workgroupSize}`);
-            console.log(`Dispatching ${dispatchSize}x${dispatchSize}x${dispatchSize} workgroups`);
-            console.log(`This covers ${dispatchSize * workgroupSize}x${dispatchSize * workgroupSize}x${dispatchSize * workgroupSize} threads`);
-            
-            const commandEncoder = device.createCommandEncoder();
-            const computePass = commandEncoder.beginComputePass();
-            computePass.setPipeline(computePipeline);
-            computePass.setBindGroup(0, computeBindGroup);
-            computePass.dispatchWorkgroups(dispatchSize, dispatchSize, dispatchSize);
-            computePass.end();
-            device.queue.submit([commandEncoder.finish()]);
-            
-            console.log("Compute shader submitted for SDF generation");
-            console.log(`World in voxels: ${WORLD_SIZE}x${WORLD_SIZE}x${WORLD_SIZE}`);
-            console.log(`World in units: ${WORLD_SIZE * VOXEL_SIZE}x${WORLD_SIZE * VOXEL_SIZE}x${WORLD_SIZE * VOXEL_SIZE}`);
 
             // Create render pipeline
             const renderPipeline = device.createRenderPipeline({
@@ -1730,12 +1832,13 @@
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             });
 
+            // The render shader declares voxelData but WebGPU detects it's not used in fragment shader
+            // Only provide the bindings that are actually used
             const renderBindGroup = device.createBindGroup({
                 layout: renderPipeline.getBindGroupLayout(0),
                 entries: [
                     { binding: 0, resource: { buffer: uniformBuffer } },
                     { binding: 1, resource: sdfTexture.createView() },
-                    { binding: 2, resource: voxelTexture.createView() },
                 ],
             });
 
