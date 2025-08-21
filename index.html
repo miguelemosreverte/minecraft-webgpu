@@ -103,6 +103,28 @@
         </div>
         <div id="sun-time">Time: 12:00</div>
         <hr style="margin: 10px 0; border-color: #444;">
+        <div>📷 Camera Mode</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="camera-mode" value="fps" checked> FPS Mode
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="camera-mode" value="free"> Free Camera
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🏃 Movement Speed</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="1" checked> Normal (1x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="2"> Fast (2x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="4"> Faster (4x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="8"> Fastest (8x)
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
         <div>🔧 Render Mode</div>
         <label style="display: block; margin: 5px 0;">
             <input type="radio" name="render-mode" value="sdf"> SDF Raymarching
@@ -228,6 +250,27 @@
                               'Smart Surface Selection', 'Ray Bias', 'Temporal Dither',
                               'FXAA', 'MSAA 4x', 'TAA'];
                 console.log(`Anti-aliasing: ${modes[aaMode]}`);
+            });
+        });
+        
+        // Camera mode control (will be connected after camera object is created)
+        let cameraMode = 'fps'; // Default to FPS mode
+        document.querySelectorAll('input[name="camera-mode"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                cameraMode = e.target.value;
+                if (window.camera) {
+                    window.camera.freeCamera = (cameraMode === 'free');
+                    console.log(cameraMode === 'free' ? 'Free camera mode' : 'FPS mode');
+                }
+            });
+        });
+        
+        // Movement speed control
+        let moveSpeedMultiplier = 1; // Default speed
+        document.querySelectorAll('input[name="move-speed"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                moveSpeedMultiplier = parseFloat(e.target.value);
+                console.log(`Movement speed: ${moveSpeedMultiplier}x`);
             });
         });
         
@@ -487,10 +530,20 @@
                     
                     // Check if outside world bounds
                     if (any(pos < vec3<f32>(0.0)) || any(pos >= vec3<f32>(worldSize))) {
-                        // Return distance to world boundary
-                        let toMin = max(vec3<f32>(0.0) - pos, vec3<f32>(0.0));
-                        let toMax = max(pos - vec3<f32>(worldSize), vec3<f32>(0.0));
-                        return length(toMin + toMax);
+                        // Calculate actual distance to world bounding box
+                        // This gives us proper sphere tracing behavior from outside
+                        let boxMin = vec3<f32>(0.0);
+                        let boxMax = vec3<f32>(worldSize);
+                        let boxCenter = (boxMin + boxMax) * 0.5;
+                        let boxHalfSize = (boxMax - boxMin) * 0.5;
+                        
+                        // Distance to box surface from outside
+                        let d = abs(pos - boxCenter) - boxHalfSize;
+                        let distToBox = length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+                        
+                        // Return distance to world boundary (not a huge value)
+                        // This ensures proper stepping when approaching from far away
+                        return max(distToBox, 0.1); // Never return 0 to avoid getting stuck
                     }
                     
                     let normalized = pos / worldSize; // 0-1 range
@@ -668,7 +721,8 @@
                 fn raymarchSDFWithConfidence(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
                     // Start with a small random-like offset based on ray direction to break up patterns
                     var t = 0.01 + fract(dot(rd, vec3<f32>(12.9898, 78.233, 45.164))) * 0.001;
-                    let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
+                    let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    let maxDist = worldSize * 10.0; // Allow marching far outside world
                     
                     var lastD = 999999.0;
                     var result: RayResult;
@@ -703,7 +757,17 @@
                         }
                         lastD = d;
                         
-                        let stepMultiplier = select(0.9, 0.7, t > 50.0);
+                        // Adaptive step size to prevent ring artifacts
+                        let worldCenter = vec3<f32>(worldSize * 0.5);
+                        let distToCenter = length(p - worldCenter);
+                        
+                        // When far from world, use conservative stepping
+                        var stepMultiplier = select(0.9, 0.7, t > 50.0);
+                        if (distToCenter > worldSize * 1.5) {
+                            // Far from world - take smaller steps to not overshoot
+                            stepMultiplier = min(stepMultiplier, 0.3);
+                        }
+                        
                         t = t + max(abs(d) * stepMultiplier, 0.0001);
                         
                         if (t > maxDist) {
@@ -1474,7 +1538,11 @@
                 yaw: 0,  // Looking straight ahead
                 pitch: 1.0,  // Try positive pitch to look down (about 57 degrees)
                 velocity: { x: 0, y: 0, z: 0 },
+                freeCamera: false  // FPS mode by default
             };
+            
+            // Make camera globally accessible for UI controls
+            window.camera = camera;
             
             console.log(`Starting camera at center of world: ${camera.pos.x}, ${camera.pos.y}, ${camera.pos.z}`);
 
@@ -1629,8 +1697,8 @@
 
                 camera.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, camera.pitch));
 
-                // Movement - SLOWER speed
-                const speed = 5.0 * deltaTime;
+                // Movement - with adjustable speed
+                const speed = 5.0 * deltaTime * moveSpeedMultiplier;
                 const forward = {
                     x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
                     y: Math.sin(camera.pitch),
@@ -1680,13 +1748,15 @@
                     camera.pos.z += speed;
                 }
 
-                // World boundary constraints
+                // World boundary constraints (only in FPS mode)
                 const worldSize = WORLD_SIZE * VOXEL_SIZE;
                 const margin = 2.0; // Keep 2 units away from edges
                 
-                camera.pos.x = Math.max(margin, Math.min(worldSize - margin, camera.pos.x));
-                camera.pos.y = Math.max(0.5, Math.min(worldSize - margin, camera.pos.y)); // Can't go below ground
-                camera.pos.z = Math.max(margin, Math.min(worldSize - margin, camera.pos.z));
+                if (!camera.freeCamera) {
+                    camera.pos.x = Math.max(margin, Math.min(worldSize - margin, camera.pos.x));
+                    camera.pos.y = Math.max(0.5, Math.min(worldSize - margin, camera.pos.y)); // Can't go below ground
+                    camera.pos.z = Math.max(margin, Math.min(worldSize - margin, camera.pos.z));
+                }
 
                 // Update display with boundary warning
                 const nearBoundary = 
