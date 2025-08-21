@@ -312,7 +312,6 @@
             chunkGridSize = newSize;
             updateChunkDisplay();
             
-            // TODO: Actually create/render the new chunks
             console.log(`Chunk grid expanded to ${chunkGridSize}x${chunkGridSize}`);
         }
         
@@ -573,16 +572,20 @@
 
                 // Sample the SDF texture with trilinear interpolation
                 fn sampleSDF(pos: vec3<f32>) -> f32 {
+                    // Apply chunk offset to world position
+                    let chunkWorldOffset = vec3<f32>(uniforms.chunk_offset.x * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, uniforms.chunk_offset.y * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
+                    let localPos = pos - chunkWorldOffset;
+                    
                     // Convert world position to SDF texture coordinates
                     // World size is WORLD_SIZE * VOXEL_SIZE
                     let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
                     
                     // Check if outside world bounds
-                    if (any(pos < vec3<f32>(0.0)) || any(pos >= vec3<f32>(worldSize))) {
+                    if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
                         // Calculate actual distance to world bounding box
                         // This gives us proper sphere tracing behavior from outside
-                        let boxMin = vec3<f32>(0.0);
-                        let boxMax = vec3<f32>(worldSize);
+                        let boxMin = chunkWorldOffset;
+                        let boxMax = chunkWorldOffset + vec3<f32>(worldSize);
                         let boxCenter = (boxMin + boxMax) * 0.5;
                         let boxHalfSize = (boxMax - boxMin) * 0.5;
                         
@@ -595,7 +598,7 @@
                         return max(distToBox, 0.1); // Never return 0 to avoid getting stuck
                     }
                     
-                    let normalized = pos / worldSize; // 0-1 range
+                    let normalized = localPos / worldSize; // 0-1 range
                     let texCoord = normalized * f32(${SDF_RESOLUTION} - 1);
                     
                     // Get the integer and fractional parts for interpolation
@@ -702,15 +705,19 @@
                 fn raymarchVoxel(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
                     let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
                     
+                    // Apply chunk offset
+                    let chunkWorldOffset = vec3<f32>(uniforms.chunk_offset.x * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, uniforms.chunk_offset.y * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
+                    let localRo = ro - chunkWorldOffset;
+                    
                     // Start position in voxel coordinates
-                    var voxelPos = vec3<i32>(floor(ro / ${VOXEL_SIZE}));
+                    var voxelPos = vec3<i32>(floor(localRo / ${VOXEL_SIZE}));
                     
                     // Ray direction signs
                     let step = vec3<i32>(sign(rd));
                     
                     // Calculate t values to next voxel boundaries
                     let voxelBoundary = vec3<f32>(voxelPos) * ${VOXEL_SIZE} + vec3<f32>(select(vec3<f32>(0.0), vec3<f32>(${VOXEL_SIZE}), step > vec3<i32>(0)));
-                    var tMax = (voxelBoundary - ro) / rd;
+                    var tMax = (voxelBoundary + chunkWorldOffset - ro) / rd;
                     let tDelta = vec3<f32>(${VOXEL_SIZE}) / abs(rd);
                     
                     var t = 0.0;
@@ -1965,7 +1972,7 @@
                 const encoder = device.createCommandEncoder();
                 
                 if (needsPostProcessing && renderTextureView && postProcessBindGroup) {
-                    // Pass 1: Render to texture with depth
+                    // Pass 1: Render to texture with depth - render all chunks
                     const pass1 = encoder.beginRenderPass({
                         colorAttachments: [{
                             view: renderTextureView,
@@ -1982,7 +1989,21 @@
                     });
                     pass1.setPipeline(renderPipeline);
                     pass1.setBindGroup(0, renderBindGroup);
-                    pass1.draw(3);
+                    
+                    // Render each chunk in the grid
+                    const halfGrid = Math.floor(chunkGridSize / 2);
+                    for (let cx = -halfGrid; cx <= halfGrid; cx++) {
+                        for (let cz = -halfGrid; cz <= halfGrid; cz++) {
+                            // Update chunk offset in uniform buffer
+                            const chunkOffsetData = new Float32Array(2);
+                            chunkOffsetData[0] = cx;
+                            chunkOffsetData[1] = cz;
+                            device.queue.writeBuffer(uniformBuffer, 22 * 4, chunkOffsetData);
+                            
+                            pass1.draw(3);
+                        }
+                    }
+                    
                     pass1.end();
                     
                     // Pass 2: Apply AA post-processing
@@ -2026,7 +2047,21 @@
                     });
                     pass.setPipeline(renderPipeline);
                     pass.setBindGroup(0, renderBindGroup);
-                    pass.draw(3);
+                    
+                    // Render each chunk in the grid
+                    const halfGrid = Math.floor(chunkGridSize / 2);
+                    for (let cx = -halfGrid; cx <= halfGrid; cx++) {
+                        for (let cz = -halfGrid; cz <= halfGrid; cz++) {
+                            // Update chunk offset in uniform buffer
+                            const chunkOffsetData = new Float32Array(2);
+                            chunkOffsetData[0] = cx;
+                            chunkOffsetData[1] = cz;
+                            device.queue.writeBuffer(uniformBuffer, 22 * 4, chunkOffsetData);
+                            
+                            pass.draw(3);
+                        }
+                    }
+                    
                     pass.end();
                 }
 
