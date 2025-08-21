@@ -110,6 +110,76 @@
         <label style="display: block; margin: 5px 0;">
             <input type="radio" name="render-mode" value="voxel" checked> Direct Voxel
         </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>✨ Anti-Aliasing (SDF only)</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="0" checked> No Anti-Aliasing <span style="color: #0f0;">[~105 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="1"> Edge AA (2x2) <span style="color: #fa0;">[~20 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="2"> Edge AA (4x4) <span style="color: #f00;">[~9 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="3"> Vertical Edge Fresnel <span style="color: #fa0;">[~24 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="4"> Smart Surface Selection <span style="color: #f00;">[~30 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="5"> Ray Bias <span style="color: #f00;">[~30 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="6"> Temporal Dither (TAA-style) <span style="color: #888;">[? FPS]</span>
+        </label>
+        <hr style="margin: 5px 0; border-color: #444;">
+        <div style="font-size: 11px; color: #888;">Industry Standard (Post-Process):</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="7"> FXAA <span style="color: #888;">[? FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="8"> MSAA 4x <span style="color: #888;">[? FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="9"> TAA <span style="color: #888;">[? FPS]</span>
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🔍 Noise Filtering (SDF only)</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="checkbox" id="noise-filter-enabled"> Enable Noise Filter
+        </label>
+        <div id="noise-controls" style="margin-left: 20px; opacity: 0.5; pointer-events: none;">
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Noise Threshold: <span id="noise-threshold-label">0.05</span>
+                <input type="range" id="noise-threshold" min="0.001" max="0.2" step="0.001" value="0.05" style="width: 100%;">
+            </label>
+            <label style="display: block; margin: 5px 0;">
+                <input type="checkbox" id="depth-based-filter"> Use Depth-Based Filtering
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Far Distance: <span id="far-distance-label">50</span>
+                <input type="range" id="far-distance" min="10" max="200" step="5" value="50" style="width: 100%; opacity: 0.5; pointer-events: none;">
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Pixel Size Threshold: <span id="pixel-size-label">2</span>
+                <input type="range" id="pixel-size" min="1" max="10" step="1" value="2" style="width: 100%;">
+            </label>
+            <hr style="margin: 5px 0; border-color: #666;">
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #ff9;">
+                🔥 Intensity Multiplier: <span id="intensity-label">1.0x</span>
+                <input type="range" id="intensity-multiplier" min="0.1" max="100" step="0.1" value="1.0" style="width: 100%; background: linear-gradient(to right, #444, #f50);">
+            </label>
+            <hr style="margin: 5px 0; border-color: #666;">
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #9cf;">
+                ⏱️ Temporal Smoothing: <span id="temporal-frames-label">Off</span>
+                <input type="range" id="temporal-frames" min="0" max="16" step="1" value="0" style="width: 100%;">
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #c9f;">
+                📳 Jitter Strength: <span id="jitter-strength-label">1.0</span>
+                <input type="range" id="jitter-strength" min="0" max="2" step="0.01" value="1.0" style="width: 100%; opacity: 0.5; pointer-events: none;">
+            </label>
+        </div>
     </div>
 
     <script type="module">
@@ -147,6 +217,96 @@
                 renderMode = e.target.value === 'voxel' ? 1 : 0;
                 console.log(`Switched to ${e.target.value} rendering mode`);
             });
+        });
+        
+        // Anti-aliasing control
+        let aaMode = 0; // 0=off, 1-6=custom, 7=FXAA, 8=MSAA, 9=TAA (default off)
+        document.querySelectorAll('input[name="aa-mode"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                aaMode = parseInt(e.target.value);
+                const modes = ['Off', '2x2 Edge AA', '4x4 Edge AA', 'Vertical Edge Fresnel', 
+                              'Smart Surface Selection', 'Ray Bias', 'Temporal Dither',
+                              'FXAA', 'MSAA 4x', 'TAA'];
+                console.log(`Anti-aliasing: ${modes[aaMode]}`);
+            });
+        });
+        
+        // Noise filtering controls
+        let noiseFilterEnabled = false;
+        let noiseThreshold = 0.05;
+        let depthBasedFilter = false;
+        let farDistance = 50.0;
+        let pixelSizeThreshold = 2.0;
+        let intensityMultiplier = 1.0;
+        let temporalFrames = 0;
+        let jitterStrength = 1.0;
+        
+        const noiseFilterCheckbox = document.querySelector('#noise-filter-enabled');
+        const noiseControls = document.querySelector('#noise-controls');
+        const noiseThresholdSlider = document.querySelector('#noise-threshold');
+        const noiseThresholdLabel = document.querySelector('#noise-threshold-label');
+        const depthBasedCheckbox = document.querySelector('#depth-based-filter');
+        const farDistanceSlider = document.querySelector('#far-distance');
+        const farDistanceLabel = document.querySelector('#far-distance-label');
+        const pixelSizeSlider = document.querySelector('#pixel-size');
+        const pixelSizeLabel = document.querySelector('#pixel-size-label');
+        const intensitySlider = document.querySelector('#intensity-multiplier');
+        const intensityLabel = document.querySelector('#intensity-label');
+        const temporalFramesSlider = document.querySelector('#temporal-frames');
+        const temporalFramesLabel = document.querySelector('#temporal-frames-label');
+        const jitterStrengthSlider = document.querySelector('#jitter-strength');
+        const jitterStrengthLabel = document.querySelector('#jitter-strength-label');
+        
+        noiseFilterCheckbox.addEventListener('change', (e) => {
+            noiseFilterEnabled = e.target.checked;
+            noiseControls.style.opacity = noiseFilterEnabled ? '1' : '0.5';
+            noiseControls.style.pointerEvents = noiseFilterEnabled ? 'auto' : 'none';
+            console.log(`Noise filtering: ${noiseFilterEnabled ? 'enabled' : 'disabled'}`);
+        });
+        
+        noiseThresholdSlider.addEventListener('input', (e) => {
+            noiseThreshold = parseFloat(e.target.value);
+            noiseThresholdLabel.textContent = noiseThreshold.toFixed(3);
+        });
+        
+        depthBasedCheckbox.addEventListener('change', (e) => {
+            depthBasedFilter = e.target.checked;
+            farDistanceSlider.style.opacity = depthBasedFilter ? '1' : '0.5';
+            farDistanceSlider.style.pointerEvents = depthBasedFilter ? 'auto' : 'none';
+            console.log(`Depth-based filtering: ${depthBasedFilter ? 'enabled' : 'disabled'}`);
+        });
+        
+        farDistanceSlider.addEventListener('input', (e) => {
+            farDistance = parseFloat(e.target.value);
+            farDistanceLabel.textContent = farDistance.toFixed(0);
+        });
+        
+        pixelSizeSlider.addEventListener('input', (e) => {
+            pixelSizeThreshold = parseFloat(e.target.value);
+            pixelSizeLabel.textContent = pixelSizeThreshold.toFixed(0);
+        });
+        
+        intensitySlider.addEventListener('input', (e) => {
+            intensityMultiplier = parseFloat(e.target.value);
+            intensityLabel.textContent = intensityMultiplier < 10 ? intensityMultiplier.toFixed(1) + 'x' : intensityMultiplier.toFixed(0) + 'x';
+        });
+        
+        temporalFramesSlider.addEventListener('input', (e) => {
+            temporalFrames = parseInt(e.target.value);
+            temporalFramesLabel.textContent = temporalFrames === 0 ? 'Off' : temporalFrames + ' frames';
+            // Enable/disable jitter strength slider
+            jitterStrengthSlider.style.opacity = temporalFrames > 0 ? '1' : '0.5';
+            jitterStrengthSlider.style.pointerEvents = temporalFrames > 0 ? 'auto' : 'none';
+            // Clear history if temporal smoothing is disabled
+            if (temporalFrames === 0 && frameHistoryTextures) {
+                frameHistoryTextures.forEach(tex => tex.destroy());
+                frameHistoryTextures = [];
+            }
+        });
+        
+        jitterStrengthSlider.addEventListener('input', (e) => {
+            jitterStrength = parseFloat(e.target.value);
+            jitterStrengthLabel.textContent = jitterStrength.toFixed(2);
         });
 
         function updateFPS() {
@@ -311,7 +471,8 @@
                     camera_mat_col1: vec4<f32>,
                     camera_mat_col2: vec4<f32>,
                     render_mode: f32,  // 0=SDF, 1=Direct Voxel
-                    _padding: vec3<f32>,
+                    aa_mode: f32,      // 0=off, 1=2x2, 2=4x4, 3=FXAA-style
+                    _padding: vec2<f32>,
                 };
 
                 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -497,33 +658,51 @@
                     return -1.0;
                 }
                 
-                // SDF raymarching with debug
-                fn raymarchSDF(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                // Result structure for raymarching with confidence
+                struct RayResult {
+                    t: f32,           // Distance to hit (-1 if miss)
+                    confidence: f32,  // 0 = ambiguous/grazing, 1 = certain hit
+                }
+                
+                // SDF raymarching with confidence tracking
+                fn raymarchSDFWithConfidence(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
                     // Start with a small random-like offset based on ray direction to break up patterns
                     var t = 0.01 + fract(dot(rd, vec3<f32>(12.9898, 78.233, 45.164))) * 0.001;
                     let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
                     
                     var lastD = 999999.0;
-                    for (var i = 0; i < 512; i++) { // Increase iterations for distant views
+                    var result: RayResult;
+                    result.t = -1.0;
+                    result.confidence = 1.0;
+                    
+                    for (var i = 0; i < 512; i++) {
                         let p = ro + rd * t;
                         let d = map(p);
                         
-                        // Adaptive hit detection based on distance traveled
-                        let threshold = 0.0001 + t * 0.00001; // Slightly relax threshold at distance
+                        // Clear hit
+                        let threshold = 0.0001 + t * 0.00001;
                         if (abs(d) < threshold) {
-                            return t;
+                            result.t = t;
+                            result.confidence = 1.0;
+                            return result;
                         }
                         
-                        // Detect if we're slipping along a surface (grazing angle)
-                        // If distance isn't decreasing much, we might be parallel to surface
+                        // Grazing angle detection - but check if it's a front face
                         if (i > 0 && abs(d) < 0.01 && abs(d - lastD) < 0.0001) {
-                            // Force a hit to prevent see-through at grazing angles
-                            return t;
+                            // Check if this surface is facing toward us
+                            let normal = getNormal(p);
+                            let isFrontFace = dot(normal, -rd) > 0.0;
+                            
+                            // Only force hit for front-facing surfaces
+                            if (isFrontFace) {
+                                result.t = t;
+                                result.confidence = 0.2; // Low confidence - grazing angle
+                                return result;
+                            }
+                            // Otherwise continue marching to find the correct surface or sky
                         }
                         lastD = d;
                         
-                        // More conservative stepping to avoid overshooting
-                        // Reduce step multiplier when far from camera
                         let stepMultiplier = select(0.9, 0.7, t > 50.0);
                         t = t + max(abs(d) * stepMultiplier, 0.0001);
                         
@@ -532,7 +711,13 @@
                         }
                     }
                     
-                    return -1.0;
+                    return result;
+                }
+                
+                // Wrapper for backward compatibility
+                fn raymarchSDF(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                    let result = raymarchSDFWithConfidence(ro, rd);
+                    return result.t;
                 }
                 
                 // Main raymarch dispatcher
@@ -576,9 +761,164 @@
                     );
                     
                     let aspect = uniforms.resolution.x / uniforms.resolution.y;
-                    let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
-                    let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
                     
+                    // For SDF mode with AA enabled, do 2x2 supersampling at edges
+                    var finalColor = vec3<f32>(0.0);
+                    var sampleCount = 1;
+                    
+                    if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 0.5) {
+                        // Detect if we're likely at an edge by doing a quick pre-sample
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd_center = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        let t_center = raymarch(ro, rd_center);
+                        
+                        // Check if we're near a grazing angle (edge detection)
+                        var needsAA = false;
+                        if (t_center > 0.0) {
+                            let p = ro + rd_center * t_center;
+                            let normal = getNormal(p);
+                            let viewDot = abs(dot(normal, -rd_center));
+                            needsAA = viewDot < 0.3; // Grazing angle = needs AA
+                        }
+                        
+                        if (needsAA && uniforms.aa_mode < 2.5) {  // Supersampling modes (1 and 2)
+                            let pixelSize = 1.0 / uniforms.resolution.y;
+                            
+                            // Choose sample pattern based on AA mode
+                            let samplesPerAxis = select(2, 4, uniforms.aa_mode > 1.5);
+                            sampleCount = samplesPerAxis * samplesPerAxis;
+                            
+                            for (var sx = 0; sx < samplesPerAxis; sx++) {
+                                for (var sy = 0; sy < samplesPerAxis; sy++) {
+                                    let offset = vec2<f32>(
+                                        (f32(sx) / f32(samplesPerAxis - 1) - 0.5) * pixelSize,
+                                        (f32(sy) / f32(samplesPerAxis - 1) - 0.5) * pixelSize
+                                    );
+                                    let sampleUV = uv + offset;
+                                    let sampleScreen = vec2<f32>((sampleUV.x - 0.5) * aspect, 0.5 - sampleUV.y);
+                                    let sampleRd = camera_mat * normalize(vec3<f32>(sampleScreen, -1.0));
+                                    
+                                    // Compute color for this sample
+                                    finalColor = finalColor + computeColorForRay(ro, sampleRd);
+                                }
+                            }
+                            finalColor = finalColor / f32(sampleCount);
+                        } else if (needsAA && uniforms.aa_mode > 2.5) {  // FXAA-style smart blend mode
+                            // Single ray but smart blending based on edge characteristics
+                            finalColor = computeColorForRay(ro, rd_center);
+                            
+                            // At grazing angles, blend toward expected surface color
+                            // This smooths edges without extra ray samples
+                            let p = ro + rd_center * t_center;
+                            let normal = getNormal(p);
+                            let viewDot = abs(dot(normal, -rd_center));
+                            
+                            // Determine edge blend factor based on how grazing the angle is
+                            let edgeBlend = smoothstep(0.3, 0.05, viewDot);
+                            
+                            // Estimate what the "correct" color should be based on surface type
+                            var expectedColor: vec3<f32>;
+                            if (p.y < 5.0) {
+                                expectedColor = vec3<f32>(0.5, 0.5, 0.55); // Stone
+                            } else if (normal.y > 0.9) {
+                                // Top surface
+                                if (p.y < 12.0) {
+                                    expectedColor = vec3<f32>(0.6, 0.45, 0.35); // Dirt brown
+                                } else {
+                                    expectedColor = vec3<f32>(0.5, 0.7, 0.4); // Grass green
+                                }
+                            } else {
+                                // Side surface - should be darker/grayer
+                                expectedColor = vec3<f32>(0.45, 0.45, 0.5); // Wall gray
+                            }
+                            
+                            // Blend toward expected color at edges to hide artifacts
+                            finalColor = mix(finalColor, expectedColor, edgeBlend * 0.5);
+                        } else if (needsAA && uniforms.aa_mode > 3.5) {  // Smart Surface Selection mode
+                            // At grazing angles, explicitly check for the correct surface
+                            finalColor = computeColorForRay(ro, rd_center);
+                            
+                            // If we hit a back face at a grazing angle, try to find the front face
+                            if (t_center > 0.0) {
+                                let p = ro + rd_center * t_center;
+                                let normal = getNormal(p);
+                                let viewDot = dot(normal, -rd_center);
+                                
+                                // If this is a back face (normal pointing away)
+                                if (viewDot < 0.1 && normal.y < -0.5) {
+                                    // This is likely the underside of a block - render as wall instead
+                                    // Use the expected wall color for this height
+                                    finalColor = vec3<f32>(0.45, 0.45, 0.5) * 0.8; // Darker wall gray
+                                }
+                            }
+                        } else {
+                            // No AA needed - single sample
+                            finalColor = computeColorForRay(ro, rd_center);
+                        }
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 4.5) {
+                        // Ray Bias mode - adjust ray direction to avoid grazing angles
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        var rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // If ray is nearly horizontal (grazing), bias it slightly
+                        let horizontalness = 1.0 - abs(rd.y); // 0 = vertical, 1 = horizontal
+                        if (horizontalness > 0.8) {
+                            // Add a small vertical bias to avoid grazing angles
+                            // Bias downward if looking up, upward if looking down
+                            let bias = sign(rd.y) * 0.02 * horizontalness;
+                            rd.y = rd.y + bias;
+                            rd = normalize(rd);
+                        }
+                        
+                        finalColor = computeColorForRay(ro, rd);
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 5.5) {
+                        // Temporal Dither (TAA-style) - add jitter to rays that are nearly horizontal
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        var rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // Only apply dither to nearly horizontal rays (likely grazing angles)
+                        let horizontalness = 1.0 - abs(rd.y);
+                        if (horizontalness > 0.7) {
+                            // Add temporal jitter based on time and pixel position
+                            let timeJitter = sin(uniforms.time * 10.0 + frag_coord.x * 0.1) * 0.5 + 0.5;
+                            let pixelPattern = fract(dot(frag_coord.xy, vec2<f32>(12.9898, 78.233)));
+                            let jitter = mix(-1.0, 1.0, fract(timeJitter + pixelPattern));
+                            
+                            // Apply vertical jitter to horizontal rays
+                            rd.y = rd.y + jitter * 0.003 * horizontalness;
+                            rd = normalize(rd);
+                        }
+                        
+                        finalColor = computeColorForRay(ro, rd);
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 6.5) {
+                        // Industry standard AA modes (7=FXAA, 8=MSAA, 9=TAA)
+                        // These are handled as post-processing, so render normally here
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // For TAA (mode 9), add sub-pixel jitter
+                        if (uniforms.aa_mode > 8.5) {
+                            let frameJitter = fract(uniforms.time * 0.618033988749895); // Golden ratio
+                            let jitterX = (frameJitter * 2.0 - 1.0) / uniforms.resolution.x;
+                            let jitterY = (fract(frameJitter * 1.618033988749895) * 2.0 - 1.0) / uniforms.resolution.y;
+                            let jitteredScreen = screen_pos + vec2<f32>(jitterX, jitterY);
+                            let jitteredRd = camera_mat * normalize(vec3<f32>(jitteredScreen, -1.0));
+                            finalColor = computeColorForRay(ro, jitteredRd);
+                        } else {
+                            finalColor = computeColorForRay(ro, rd);
+                        }
+                    } else {
+                        // No AA - single sample
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        finalColor = computeColorForRay(ro, rd);
+                    }
+                    
+                    return vec4<f32>(finalColor, 1.0);
+                }
+                
+                // Separate function for ray color computation
+                fn computeColorForRay(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
                     let t = raymarch(ro, rd);
                     
                     // Realistic sun path for summer (northern hemisphere ~40° latitude)
@@ -769,7 +1109,7 @@
                         color = mix(color, sky_color, fog * 0.8);
                     }
                     
-                    return vec4<f32>(color, 1.0);
+                    return color;
                 }
             `;
 
@@ -863,6 +1203,251 @@
                 primitive: {
                     topology: 'triangle-strip',
                 },
+                depthStencil: {
+                    format: 'depth24plus',
+                    depthWriteEnabled: true,
+                    depthCompare: 'less',
+                },
+            });
+            
+            // Create post-processing shader for industry-standard AA
+            const postProcessShaderCode = `
+                @group(0) @binding(0) var inputTexture: texture_2d<f32>;
+                @group(0) @binding(1) var texSampler: sampler;
+                @group(0) @binding(2) var<uniform> postProcessParams: PostProcessParams;
+                @group(0) @binding(3) var depthTexture: texture_2d<f32>;
+                
+                struct PostProcessParams {
+                    aaMode: f32,
+                    noiseFilterEnabled: f32,
+                    noiseThreshold: f32,
+                    depthBasedFilter: f32,
+                    farDistance: f32,
+                    pixelSizeThreshold: f32,
+                    intensityMultiplier: f32,
+                    temporalFrames: f32,
+                    frameIndex: f32,
+                    jitterStrength: f32,
+                    padding1: f32,
+                    padding2: f32,
+                };
+                
+                struct VertexOutput {
+                    @builtin(position) position: vec4<f32>,
+                    @location(0) uv: vec2<f32>,
+                };
+                
+                @vertex
+                fn vs_post(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+                    var output: VertexOutput;
+                    // Fullscreen triangle
+                    let x = f32((vertexIndex << 1u) & 2u);
+                    let y = f32(vertexIndex & 2u);
+                    output.position = vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+                    output.uv = vec2<f32>(x, 1.0 - y);
+                    return output;
+                }
+                
+                // FXAA luminance calculation
+                fn rgb2luma(rgb: vec3<f32>) -> f32 {
+                    return dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+                }
+                
+                @fragment
+                fn fs_post(input: VertexOutput) -> @location(0) vec4<f32> {
+                    let texSize = vec2<f32>(textureDimensions(inputTexture));
+                    let pixelSize = 1.0 / texSize;
+                    
+                    // Sample all needed pixels upfront (avoid non-uniform control flow)
+                    let centerColor = textureSample(inputTexture, texSampler, input.uv).rgb;
+                    
+                    // Sample 3x3 neighborhood
+                    let colorNW = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, -pixelSize.y)).rgb;
+                    let colorN  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(0.0, -pixelSize.y)).rgb;
+                    let colorNE = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, -pixelSize.y)).rgb;
+                    let colorW  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, 0.0)).rgb;
+                    let colorE  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, 0.0)).rgb;
+                    let colorSW = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, pixelSize.y)).rgb;
+                    let colorS  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(0.0, pixelSize.y)).rgb;
+                    let colorSE = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, pixelSize.y)).rgb;
+                    
+                    // Mode 7: FXAA
+                    if (postProcessParams.aaMode < 7.5 && postProcessParams.aaMode > 6.5) {
+                        // Calculate luminance for all samples
+                        let lumaCenter = rgb2luma(centerColor);
+                        let lumaNW = rgb2luma(colorNW);
+                        let lumaN = rgb2luma(colorN);
+                        let lumaNE = rgb2luma(colorNE);
+                        let lumaW = rgb2luma(colorW);
+                        let lumaE = rgb2luma(colorE);
+                        let lumaSW = rgb2luma(colorSW);
+                        let lumaS = rgb2luma(colorS);
+                        let lumaSE = rgb2luma(colorSE);
+                        
+                        // Find min and max luma
+                        let lumaMin = min(lumaCenter, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+                        let lumaMax = max(lumaCenter, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+                        let lumaRange = lumaMax - lumaMin;
+                        
+                        // Check if it's an edge
+                        let isEdge = lumaRange > max(0.0312, lumaMax * 0.125);
+                        
+                        // Detect edge direction
+                        let edgeHorz = abs(-2.0 * lumaW + lumaNW + lumaSW) + 
+                                      abs(-2.0 * lumaCenter + lumaN + lumaS) * 2.0 + 
+                                      abs(-2.0 * lumaE + lumaNE + lumaSE);
+                        let edgeVert = abs(-2.0 * lumaN + lumaNW + lumaNE) + 
+                                      abs(-2.0 * lumaCenter + lumaW + lumaE) * 2.0 + 
+                                      abs(-2.0 * lumaS + lumaSW + lumaSE);
+                        
+                        // Blend based on edge
+                        let blendFactor = select(0.0, 0.5, isEdge);
+                        let isHorz = edgeHorz >= edgeVert;
+                        let blendColor = select(
+                            mix(colorN, colorS, 0.5),
+                            mix(colorW, colorE, 0.5),
+                            isHorz
+                        );
+                        
+                        return vec4<f32>(mix(centerColor, blendColor, blendFactor), 1.0);
+                    }
+                    
+                    // Mode 8: MSAA 4x (simulated)
+                    if (postProcessParams.aaMode < 8.5 && postProcessParams.aaMode > 7.5) {
+                        // Average the center with 4 diagonal samples
+                        let avgColor = (centerColor + colorNW + colorNE + colorSW + colorSE) * 0.2;
+                        return vec4<f32>(avgColor, 1.0);
+                    }
+                    
+                    // Mode 9: TAA (simplified without history buffer)
+                    if (postProcessParams.aaMode > 8.5) {
+                        // Blend with all 8 neighbors for temporal stability simulation
+                        let avgNeighbors = (colorNW + colorN + colorNE + colorW + 
+                                           colorE + colorSW + colorS + colorSE) * 0.125;
+                        // Blend 90% current, 10% neighbors
+                        let blendedColor = centerColor * 0.9 + avgNeighbors * 0.1;
+                        return vec4<f32>(blendedColor, 1.0);
+                    }
+                    
+                    // Apply noise filtering if enabled
+                    var finalColor = centerColor;
+                    
+                    // Apply temporal smoothing with jitter
+                    if (postProcessParams.temporalFrames > 0.5) {
+                        // Create temporal accumulation with sub-pixel jitter
+                        var accumulatedColor = vec3<f32>(0.0);
+                        var totalWeight = 0.0;
+                        
+                        // Sample multiple sub-pixel positions based on frame count
+                        let numSamples = i32(min(postProcessParams.temporalFrames, 8.0));
+                        for (var i = 0; i < numSamples; i++) {
+                            // Generate unique jitter per sample using golden ratio
+                            let phi = 1.618033988749;
+                            let jitterSeed = fract(postProcessParams.frameIndex * phi + f32(i) * 0.382);
+                            
+                            // Create Halton sequence for better distribution, scaled by jitter strength
+                            let jitterX = (jitterSeed * 2.0 - 1.0) * 0.005 * postProcessParams.jitterStrength;
+                            let jitterY = (fract(jitterSeed * 2.3) * 2.0 - 1.0) * 0.005 * postProcessParams.jitterStrength;
+                            
+                            let jitteredUV = input.uv + vec2<f32>(jitterX, jitterY);
+                            let sampledColor = textureSample(inputTexture, texSampler, jitteredUV).rgb;
+                            
+                            // Weight samples - more recent samples have higher weight
+                            let weight = 1.0 / (1.0 + f32(i) * 0.5);
+                            accumulatedColor += sampledColor * weight;
+                            totalWeight += weight;
+                        }
+                        
+                        // Normalize and blend with current frame
+                        accumulatedColor = accumulatedColor / totalWeight;
+                        let temporalBlend = min(0.95, postProcessParams.temporalFrames * 0.1);
+                        finalColor = mix(centerColor, accumulatedColor, temporalBlend);
+                    }
+                    
+                    if (postProcessParams.noiseFilterEnabled > 0.5) {
+                        // Sample depth at current position
+                        let depth = textureLoad(depthTexture, vec2<i32>(input.position.xy), 0).r;
+                        
+                        // Calculate color difference from neighbors with intensity multiplier
+                        let colorDiff = max(
+                            length(centerColor - colorN),
+                            max(length(centerColor - colorS),
+                            max(length(centerColor - colorW),
+                            length(centerColor - colorE)))
+                        );
+                        
+                        // Apply intensity multiplier to threshold (lower threshold = more aggressive filtering)
+                        let adjustedThreshold = postProcessParams.noiseThreshold / postProcessParams.intensityMultiplier;
+                        
+                        // Check if this pixel is considered noise
+                        var isNoise = colorDiff > adjustedThreshold;
+                        
+                        // Depth-based filtering
+                        if (postProcessParams.depthBasedFilter > 0.5 && isNoise) {
+                            // Convert depth to linear distance (assuming perspective projection)
+                            let nearPlane = 0.1;
+                            let farPlane = 1000.0;
+                            let linearDepth = (2.0 * nearPlane) / (farPlane + nearPlane - depth * (farPlane - nearPlane));
+                            let distance = linearDepth * farPlane;
+                            
+                            // Only filter if beyond the far distance threshold
+                            if (distance < postProcessParams.farDistance) {
+                                isNoise = false;
+                            }
+                        }
+                        
+                        // Check pixel size (detect small isolated pixels)
+                        if (isNoise && postProcessParams.pixelSizeThreshold > 1.0) {
+                            // Count how many neighbors are similar to center
+                            var similarCount = 0u;
+                            // Make similarity threshold more aggressive with intensity
+                            let threshold = (postProcessParams.noiseThreshold * 2.0) / postProcessParams.intensityMultiplier;
+                            if (length(centerColor - colorNW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorN) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorNE) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorE) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorSW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorS) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorSE) < threshold) { similarCount += 1u; }
+                            
+                            // If too few similar neighbors, it's likely noise
+                            if (f32(similarCount) >= postProcessParams.pixelSizeThreshold) {
+                                isNoise = false;
+                            }
+                        }
+                        
+                        // If identified as noise, replace with aggressive blend based on intensity
+                        if (isNoise) {
+                            // More intense = more aggressive smoothing
+                            let blendFactor = min(1.0, postProcessParams.intensityMultiplier * 0.1);
+                            let avgNeighbors = (colorNW + colorN + colorNE + colorW + colorE + colorSW + colorS + colorSE) * 0.125;
+                            finalColor = mix((colorN + colorS + colorW + colorE) * 0.25, avgNeighbors, blendFactor);
+                        }
+                    }
+                    
+                    return vec4<f32>(finalColor, 1.0);
+                }
+            `;
+            
+            const postProcessShaderModule = device.createShaderModule({
+                code: postProcessShaderCode,
+            });
+            
+            const postProcessPipeline = device.createRenderPipeline({
+                layout: 'auto',
+                vertex: {
+                    module: postProcessShaderModule,
+                    entryPoint: 'vs_post',
+                },
+                fragment: {
+                    module: postProcessShaderModule,
+                    entryPoint: 'fs_post',
+                    targets: [{ format: canvasFormat }],
+                },
+                primitive: {
+                    topology: 'triangle-strip',
+                },
             });
 
             // Create uniform buffer
@@ -881,8 +1466,8 @@
                 ],
             });
 
-            // Camera and controls - start above terrain in CENTER of world
-            const startPos = { x: WORLD_SIZE * VOXEL_SIZE / 2, y: 25, z: WORLD_SIZE * VOXEL_SIZE / 2 };
+            // Camera and controls - start at specific position
+            const startPos = { x: 59.3, y: 6.1, z: 69.3 };
             
             let camera = {
                 pos: startPos,
@@ -1120,6 +1705,71 @@
                 targetPosElem.textContent = `Target: X:${target.x.toFixed(1)} Y:${target.y.toFixed(1)} Z:${target.z.toFixed(1)}`;
             }
 
+            // Create intermediate render texture for 2-pass rendering
+            let renderTexture = null;
+            let renderTextureView = null;
+            let depthTexture = null;
+            let depthTextureView = null;
+            let postProcessBindGroup = null;
+            
+            // Frame history for temporal smoothing
+            let frameHistoryTextures = [];
+            let frameHistoryViews = [];
+            let currentHistoryIndex = 0;
+            
+            // Create uniform buffer for AA mode and noise filtering in post-processing
+            const postProcessUniformBuffer = device.createBuffer({
+                size: 64, // aaMode (4) + noiseFilterEnabled (4) + noiseThreshold (4) + depthBasedFilter (4) + farDistance (4) + pixelSizeThreshold (4) + intensityMultiplier (4) + temporalFrames (4) + frameIndex (4) + jitterStrength (4) + padding (24)
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+            
+            function createRenderTexture() {
+                // Clean up old textures if they exist
+                if (renderTexture) {
+                    renderTexture.destroy();
+                }
+                if (depthTexture) {
+                    depthTexture.destroy();
+                }
+                
+                // Clean up frame history textures
+                frameHistoryTextures.forEach(tex => tex.destroy());
+                frameHistoryTextures = [];
+                frameHistoryViews = [];
+                
+                // Always create depth texture for pipeline compatibility
+                depthTexture = device.createTexture({
+                    size: [canvas.width, canvas.height],
+                    format: 'depth24plus',
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+                });
+                depthTextureView = depthTexture.createView();
+                
+                renderTexture = device.createTexture({
+                    size: [canvas.width, canvas.height],
+                    format: canvasFormat,
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+                });
+                renderTextureView = renderTexture.createView();
+                
+                // Create sampler for post-processing
+                const postSampler = device.createSampler({
+                    magFilter: 'linear',
+                    minFilter: 'linear',
+                });
+                
+                // Create bind group for post-processing
+                postProcessBindGroup = device.createBindGroup({
+                    layout: postProcessPipeline.getBindGroupLayout(0),
+                    entries: [
+                        { binding: 0, resource: renderTextureView },
+                        { binding: 1, resource: postSampler },
+                        { binding: 2, resource: { buffer: postProcessUniformBuffer } },
+                        { binding: 3, resource: depthTextureView },
+                    ],
+                });
+            }
+            
             let lastFrameTime = 0;
             function render(time) {
                 const deltaTime = Math.min((time - lastFrameTime) / 1000, 0.1);
@@ -1127,10 +1777,23 @@
 
                 updateFPS();
                 updateCamera(deltaTime);
+                
+                // Update frame index for temporal smoothing
+                if (temporalFrames > 0) {
+                    currentHistoryIndex = (currentHistoryIndex + 1) % Math.max(1, temporalFrames);
+                }
 
-                // Update canvas size
-                canvas.width = window.innerWidth;
-                canvas.height = window.innerHeight;
+                // Update canvas size and recreate render texture if needed
+                if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    createRenderTexture();
+                }
+                
+                // Initialize render texture on first frame
+                if (!renderTexture) {
+                    createRenderTexture();
+                }
 
                 // Build camera matrix
                 const forward = {
@@ -1155,24 +1818,97 @@
                 uniformData.set([up.x, up.y, up.z, 0], 12);
                 uniformData.set([forward.x, forward.y, forward.z, 0], 16);
                 uniformData.set([renderMode], 20);  // Add render mode to uniforms
+                uniformData.set([aaMode], 21);  // Add AA mode to uniforms
 
                 device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+                
+                // Update post-processing uniforms
+                const postProcessData = new Float32Array([
+                    aaMode,
+                    noiseFilterEnabled ? 1.0 : 0.0,
+                    noiseThreshold,
+                    depthBasedFilter ? 1.0 : 0.0,
+                    farDistance,
+                    pixelSizeThreshold,
+                    intensityMultiplier,
+                    temporalFrames,
+                    currentHistoryIndex,
+                    jitterStrength,
+                    0, // padding1
+                    0, // padding2
+                ]);
+                device.queue.writeBuffer(postProcessUniformBuffer, 0, postProcessData);
 
-                // Render
+                // Check if we need post-processing (modes 7-9 for SDF, or noise filtering enabled)
+                const needsPostProcessing = renderMode < 0.5 && (aaMode >= 7 && aaMode <= 9 || noiseFilterEnabled);
+                
                 const encoder = device.createCommandEncoder();
-                const pass = encoder.beginRenderPass({
-                    colorAttachments: [{
-                        view: context.getCurrentTexture().createView(),
-                        loadOp: 'clear',
-                        clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
-                        storeOp: 'store',
-                    }]
-                });
-
-                pass.setPipeline(renderPipeline);
-                pass.setBindGroup(0, renderBindGroup);
-                pass.draw(3);
-                pass.end();
+                
+                if (needsPostProcessing && renderTextureView && postProcessBindGroup) {
+                    // Pass 1: Render to texture with depth
+                    const pass1 = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: renderTextureView,
+                            loadOp: 'clear',
+                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                            storeOp: 'store',
+                        }],
+                        depthStencilAttachment: {
+                            view: depthTextureView,
+                            depthLoadOp: 'clear',
+                            depthClearValue: 1.0,
+                            depthStoreOp: 'store',
+                        }
+                    });
+                    pass1.setPipeline(renderPipeline);
+                    pass1.setBindGroup(0, renderBindGroup);
+                    pass1.draw(3);
+                    pass1.end();
+                    
+                    // Pass 2: Apply AA post-processing
+                    const pass2 = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: context.getCurrentTexture().createView(),
+                            loadOp: 'clear',
+                            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                            storeOp: 'store',
+                        }]
+                    });
+                    pass2.setPipeline(postProcessPipeline);
+                    pass2.setBindGroup(0, postProcessBindGroup);
+                    pass2.draw(3);
+                    pass2.end();
+                } else {
+                    // Single pass - no post-processing (still needs depth for pipeline compatibility)
+                    // Create a temporary depth texture if we don't have one
+                    if (!depthTextureView) {
+                        const tempDepthTexture = device.createTexture({
+                            size: [canvas.width, canvas.height],
+                            format: 'depth24plus',
+                            usage: GPUTextureUsage.RENDER_ATTACHMENT,
+                        });
+                        depthTextureView = tempDepthTexture.createView();
+                    }
+                    
+                    const pass = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: context.getCurrentTexture().createView(),
+                            loadOp: 'clear',
+                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                            storeOp: 'store',
+                        }],
+                        depthStencilAttachment: {
+                            view: depthTextureView,
+                            depthLoadOp: 'clear',
+                            depthClearValue: 1.0,
+                            depthStoreOp: 'discard', // We don't need to keep depth when not post-processing
+                        }
+                    });
+                    pass.setPipeline(renderPipeline);
+                    pass.setBindGroup(0, renderBindGroup);
+                    pass.draw(3);
+                    pass.end();
+                }
 
                 device.queue.submit([encoder.finish()]);
                 requestAnimationFrame(render);
