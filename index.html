@@ -141,10 +141,10 @@
         <hr style="margin: 10px 0; border-color: #444;">
         <div>🔧 Render Mode</div>
         <label style="display: block; margin: 5px 0;">
-            <input type="radio" name="render-mode" value="sdf"> SDF Raymarching
+            <input type="radio" name="render-mode" value="sdf" checked> SDF Raymarching
         </label>
         <label style="display: block; margin: 5px 0;">
-            <input type="radio" name="render-mode" value="voxel" checked> Direct Voxel
+            <input type="radio" name="render-mode" value="voxel"> Direct Voxel
         </label>
         <hr style="margin: 10px 0; border-color: #444;">
         <div>✨ Anti-Aliasing (SDF only)</div>
@@ -279,7 +279,7 @@
         });
         
         // Render mode control
-        let renderMode = 1; // 0=SDF, 1=Direct Voxel (default to Direct Voxel)
+        let renderMode = 0; // 0=SDF, 1=Direct Voxel (default to SDF)
         document.querySelectorAll('input[name="render-mode"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
                 renderMode = e.target.value === 'voxel' ? 1 : 0;
@@ -789,17 +789,28 @@
                     let chunkWorldOffset = vec3<f32>(chunkX * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, chunkZ * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
                     let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
                     
-                    // Check if ray starts outside this chunk
+                    // Check if ray intersects this chunk
                     let chunkMin = chunkWorldOffset;
                     let chunkMax = chunkWorldOffset + vec3<f32>(worldSize);
-                    if (any(ro < chunkMin) || any(ro >= chunkMax)) {
-                        // Ray starts outside this chunk - need to find entry point
-                        // For now, return no hit
+                    
+                    // Ray-box intersection
+                    let invRd = 1.0 / rd;
+                    let t1 = (chunkMin - ro) * invRd;
+                    let t2 = (chunkMax - ro) * invRd;
+                    let tMin = max(max(min(t1.x, t2.x), min(t1.y, t2.y)), min(t1.z, t2.z));
+                    let tMax = min(min(max(t1.x, t2.x), max(t1.y, t2.y)), max(t1.z, t2.z));
+                    
+                    // No intersection
+                    if (tMax < 0.0 || tMin > tMax) {
                         return -1.0;
                     }
                     
+                    // Start position (either ray origin or entry point)
+                    let startT = max(tMin, 0.0);
+                    let startPos = ro + rd * startT;
+                    
                     // Convert to local chunk coordinates
-                    let localRo = ro - chunkWorldOffset;
+                    let localRo = startPos - chunkWorldOffset;
                     
                     // Start position in voxel coordinates
                     var voxelPos = vec3<i32>(floor(localRo / ${VOXEL_SIZE}));
