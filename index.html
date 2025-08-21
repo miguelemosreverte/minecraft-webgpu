@@ -125,6 +125,20 @@
             <input type="radio" name="move-speed" value="8"> Fastest (8x)
         </label>
         <hr style="margin: 10px 0; border-color: #444;">
+        <div>🌍 World Chunks</div>
+        <div style="display: flex; gap: 5px; flex-wrap: wrap; margin: 5px 0;">
+            <button id="chunks-minus-100" style="padding: 2px 6px;">-100</button>
+            <button id="chunks-minus-10" style="padding: 2px 6px;">-10</button>
+            <button id="chunks-minus-1" style="padding: 2px 6px;">-1</button>
+            <span id="chunk-count" style="padding: 2px 8px; min-width: 40px; text-align: center;">1x1</span>
+            <button id="chunks-plus-1" style="padding: 2px 6px;">+1</button>
+            <button id="chunks-plus-10" style="padding: 2px 6px;">+10</button>
+            <button id="chunks-plus-100" style="padding: 2px 6px;">+100</button>
+        </div>
+        <div style="font-size: 11px; opacity: 0.7;">
+            <span id="chunk-info">1 chunk total (256x128x256 voxels)</span>
+        </div>
+        <hr style="margin: 10px 0; border-color: #444;">
         <div>🔧 Render Mode</div>
         <label style="display: block; margin: 5px 0;">
             <input type="radio" name="render-mode" value="sdf"> SDF Raymarching
@@ -210,6 +224,10 @@
         const CHUNK_SIZE = 32;   // Each chunk is 32x32x32 voxels
         const VOXEL_SIZE = 0.5;  // Each voxel is 0.5 meters
         const SDF_RESOLUTION = 256; // SDF texture resolution - match world size
+        
+        // Chunk grid configuration
+        let chunkGridSize = 1; // 1x1 grid by default (will expand to 3x3, 5x5, etc.)
+        const chunks = new Map(); // Store chunk data and positions
 
         // Stats
         const fpsElem = document.querySelector("#fps");
@@ -273,6 +291,37 @@
                 console.log(`Movement speed: ${moveSpeedMultiplier}x`);
             });
         });
+        
+        // Chunk grid controls
+        const chunkCountElem = document.querySelector('#chunk-count');
+        const chunkInfoElem = document.querySelector('#chunk-info');
+        
+        function updateChunkDisplay() {
+            chunkCountElem.textContent = `${chunkGridSize}x${chunkGridSize}`;
+            const totalChunks = chunkGridSize * chunkGridSize;
+            const totalVoxels = totalChunks * WORLD_SIZE * WORLD_SIZE * WORLD_SIZE;
+            chunkInfoElem.textContent = `${totalChunks} chunk${totalChunks > 1 ? 's' : ''} total (${totalVoxels.toLocaleString()} voxels)`;
+        }
+        
+        function expandChunkGrid(delta) {
+            const newSize = Math.max(1, chunkGridSize + delta * 2); // *2 because we expand in all directions
+            if (newSize > 201) { // Reasonable limit
+                console.warn('Maximum chunk grid size reached (201x201)');
+                return;
+            }
+            chunkGridSize = newSize;
+            updateChunkDisplay();
+            
+            // TODO: Actually create/render the new chunks
+            console.log(`Chunk grid expanded to ${chunkGridSize}x${chunkGridSize}`);
+        }
+        
+        document.querySelector('#chunks-minus-100').addEventListener('click', () => expandChunkGrid(-100));
+        document.querySelector('#chunks-minus-10').addEventListener('click', () => expandChunkGrid(-10));
+        document.querySelector('#chunks-minus-1').addEventListener('click', () => expandChunkGrid(-1));
+        document.querySelector('#chunks-plus-1').addEventListener('click', () => expandChunkGrid(1));
+        document.querySelector('#chunks-plus-10').addEventListener('click', () => expandChunkGrid(10));
+        document.querySelector('#chunks-plus-100').addEventListener('click', () => expandChunkGrid(100));
         
         // Noise filtering controls
         let noiseFilterEnabled = false;
@@ -515,7 +564,7 @@
                     camera_mat_col2: vec4<f32>,
                     render_mode: f32,  // 0=SDF, 1=Direct Voxel
                     aa_mode: f32,      // 0=off, 1=2x2, 2=4x4, 3=FXAA-style
-                    _padding: vec2<f32>,
+                    chunk_offset: vec2<f32>,  // X and Z offset for this chunk instance
                 };
 
                 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -1889,6 +1938,7 @@
                 uniformData.set([forward.x, forward.y, forward.z, 0], 16);
                 uniformData.set([renderMode], 20);  // Add render mode to uniforms
                 uniformData.set([aaMode], 21);  // Add AA mode to uniforms
+                uniformData.set([0, 0], 22);  // Default chunk offset (will be updated per chunk)
 
                 device.queue.writeBuffer(uniformBuffer, 0, uniformData);
                 
