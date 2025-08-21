@@ -579,11 +579,19 @@
                     // Convert from world position to local chunk position
                     let localPos = pos - chunkWorldOffset;
                     
-                    // Check if position is outside chunk bounds
-                    if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
+                    // Quick bounds check with early exit
+                    if (any(localPos < vec3<f32>(-2.0)) || any(localPos >= vec3<f32>(worldSize + 2.0))) {
                         // Return a large value to indicate we're outside this chunk
-                        // The min operation in sampleSDF will ignore this chunk
                         return 999999.0;
+                    }
+                    
+                    // More precise bounds check
+                    if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
+                        // We're in the boundary region - return distance to chunk
+                        let boxCenter = chunkWorldOffset + vec3<f32>(worldSize * 0.5);
+                        let boxHalfSize = vec3<f32>(worldSize * 0.5);
+                        let d = abs(pos - boxCenter) - boxHalfSize;
+                        return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
                     }
                     
                     // Inside chunk - sample the SDF data
@@ -627,20 +635,30 @@
                     return result; // Already in world units from compute shader
                 }
                 
-                // Sample SDF from all chunks in the grid
+                // Sample SDF from all chunks in the grid - optimized version
                 fn sampleSDF(pos: vec3<f32>) -> f32 {
                     let chunkSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
                     
-                    // Find which chunk coordinate this position is closest to
-                    let chunkCoord = round(pos / chunkSize);
-                    
-                    // Only check the chunk we're in and immediate neighbors (3x3 area)
-                    // This dramatically reduces texture lookups from N*N to just 9
-                    var minDist = 999999.0;
+                    // Find which chunk coordinate this position is in
+                    let chunkCoord = floor(pos / chunkSize);
                     let halfGrid = i32(uniforms.chunk_grid_size) / 2;
                     
-                    for (var dx = -1; dx <= 1; dx++) {
-                        for (var dz = -1; dz <= 1; dz++) {
+                    // Fast path: if we're clearly inside a single chunk, only sample that one
+                    let localInChunk = pos - chunkCoord * chunkSize;
+                    if (all(localInChunk > vec3<f32>(8.0)) && all(localInChunk < vec3<f32>(chunkSize - 8.0))) {
+                        let cx = i32(chunkCoord.x);
+                        let cz = i32(chunkCoord.z);
+                        if (cx >= -halfGrid && cx <= halfGrid && cz >= -halfGrid && cz <= halfGrid) {
+                            return sampleSDFChunk(pos, f32(cx), f32(cz));
+                        }
+                    }
+                    
+                    // Near chunk boundaries - check neighbors
+                    var minDist = 999999.0;
+                    
+                    // Optimize loop: only check 4 chunks most of the time
+                    for (var dx = 0; dx <= 1; dx++) {
+                        for (var dz = 0; dz <= 1; dz++) {
                             let cx = i32(chunkCoord.x) + dx;
                             let cz = i32(chunkCoord.z) + dz;
                             
@@ -834,7 +852,10 @@
                     result.t = -1.0;
                     result.confidence = 1.0;
                     
-                    for (var i = 0; i < 512; i++) {
+                    // Reduce max iterations based on distance
+                    let maxIterations = select(512, 256, t > worldSize * 2.0);
+                    
+                    for (var i = 0; i < maxIterations; i++) {
                         let p = ro + rd * t;
                         let d = map(p);
                         
@@ -862,15 +883,18 @@
                         }
                         lastD = d;
                         
-                        // Adaptive step size to prevent ring artifacts
-                        let worldCenter = vec3<f32>(worldSize * 0.5);
-                        let distToCenter = length(p - worldCenter);
+                        // Adaptive step size - more aggressive for better performance
+                        var stepMultiplier = 0.95;
                         
-                        // When far from world, use conservative stepping
-                        var stepMultiplier = select(0.9, 0.7, t > 50.0);
-                        if (distToCenter > worldSize * 1.5) {
-                            // Far from world - take smaller steps to not overshoot
-                            stepMultiplier = min(stepMultiplier, 0.3);
+                        // Very aggressive stepping when far away
+                        if (t > worldSize * 4.0) {
+                            stepMultiplier = 2.0; // Double steps when very far
+                        } else if (t > worldSize * 2.0) {
+                            stepMultiplier = 1.5; // 50% bigger steps when far
+                        } else if (d < 0.5) {
+                            stepMultiplier = 0.7; // Careful near surfaces
+                        } else if (d < 0.1) {
+                            stepMultiplier = 0.5; // Very careful when very close
                         }
                         
                         t = t + max(abs(d) * stepMultiplier, 0.0001);
