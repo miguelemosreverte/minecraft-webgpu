@@ -1972,39 +1972,37 @@
                 const encoder = device.createCommandEncoder();
                 
                 if (needsPostProcessing && renderTextureView && postProcessBindGroup) {
-                    // Pass 1: Render to texture with depth - render all chunks
-                    const pass1 = encoder.beginRenderPass({
-                        colorAttachments: [{
-                            view: renderTextureView,
-                            loadOp: 'clear',
-                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
-                            storeOp: 'store',
-                        }],
-                        depthStencilAttachment: {
-                            view: depthTextureView,
-                            depthLoadOp: 'clear',
-                            depthClearValue: 1.0,
-                            depthStoreOp: 'store',
-                        }
-                    });
-                    pass1.setPipeline(renderPipeline);
-                    pass1.setBindGroup(0, renderBindGroup);
-                    
                     // Render each chunk in the grid
                     const halfGrid = Math.floor(chunkGridSize / 2);
                     for (let cx = -halfGrid; cx <= halfGrid; cx++) {
                         for (let cz = -halfGrid; cz <= halfGrid; cz++) {
-                            // Update chunk offset in uniform buffer
+                            // Update chunk offset in uniform buffer BEFORE the render pass
                             const chunkOffsetData = new Float32Array(2);
                             chunkOffsetData[0] = cx;
                             chunkOffsetData[1] = cz;
                             device.queue.writeBuffer(uniformBuffer, 22 * 4, chunkOffsetData);
                             
+                            // Pass 1: Render this chunk to texture with depth
+                            const pass1 = encoder.beginRenderPass({
+                                colorAttachments: [{
+                                    view: renderTextureView,
+                                    loadOp: cx === -halfGrid && cz === -halfGrid ? 'clear' : 'load',
+                                    clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                                    storeOp: 'store',
+                                }],
+                                depthStencilAttachment: {
+                                    view: depthTextureView,
+                                    depthLoadOp: cx === -halfGrid && cz === -halfGrid ? 'clear' : 'load',
+                                    depthClearValue: 1.0,
+                                    depthStoreOp: 'store',
+                                }
+                            });
+                            pass1.setPipeline(renderPipeline);
+                            pass1.setBindGroup(0, renderBindGroup);
                             pass1.draw(3);
+                            pass1.end();
                         }
                     }
-                    
-                    pass1.end();
                     
                     // Pass 2: Apply AA post-processing
                     const pass2 = encoder.beginRenderPass({
@@ -2031,38 +2029,36 @@
                         depthTextureView = tempDepthTexture.createView();
                     }
                     
-                    const pass = encoder.beginRenderPass({
-                        colorAttachments: [{
-                            view: context.getCurrentTexture().createView(),
-                            loadOp: 'clear',
-                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
-                            storeOp: 'store',
-                        }],
-                        depthStencilAttachment: {
-                            view: depthTextureView,
-                            depthLoadOp: 'clear',
-                            depthClearValue: 1.0,
-                            depthStoreOp: 'discard', // We don't need to keep depth when not post-processing
-                        }
-                    });
-                    pass.setPipeline(renderPipeline);
-                    pass.setBindGroup(0, renderBindGroup);
-                    
                     // Render each chunk in the grid
                     const halfGrid = Math.floor(chunkGridSize / 2);
                     for (let cx = -halfGrid; cx <= halfGrid; cx++) {
                         for (let cz = -halfGrid; cz <= halfGrid; cz++) {
-                            // Update chunk offset in uniform buffer
+                            // Update chunk offset in uniform buffer BEFORE the render pass
                             const chunkOffsetData = new Float32Array(2);
                             chunkOffsetData[0] = cx;
                             chunkOffsetData[1] = cz;
                             device.queue.writeBuffer(uniformBuffer, 22 * 4, chunkOffsetData);
                             
+                            const pass = encoder.beginRenderPass({
+                                colorAttachments: [{
+                                    view: context.getCurrentTexture().createView(),
+                                    loadOp: cx === -halfGrid && cz === -halfGrid ? 'clear' : 'load',
+                                    clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                                    storeOp: 'store',
+                                }],
+                                depthStencilAttachment: {
+                                    view: depthTextureView,
+                                    depthLoadOp: cx === -halfGrid && cz === -halfGrid ? 'clear' : 'load',
+                                    depthClearValue: 1.0,
+                                    depthStoreOp: 'discard', // We don't need to keep depth when not post-processing
+                                }
+                            });
+                            pass.setPipeline(renderPipeline);
+                            pass.setBindGroup(0, renderBindGroup);
                             pass.draw(3);
+                            pass.end();
                         }
                     }
-                    
-                    pass.end();
                 }
 
                 device.queue.submit([encoder.finish()]);
