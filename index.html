@@ -478,13 +478,18 @@
                 usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
             });
 
-            // Create SDF texture (stores distance field)
+            // Create SDF texture - for now keep single texture without mipmaps
+            // The hierarchical approach needs more work with format compatibility
             const sdfTexture = device.createTexture({
                 size: [SDF_RESOLUTION, SDF_RESOLUTION, SDF_RESOLUTION], // Direct mapping to world
-                format: 'r32float',  // Use r32float which is supported for storage
+                format: 'r32float',  // Keep r32float for storage
                 dimension: '3d',
                 usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
             });
+            
+            // Simplified - no mipmaps for now to get it working
+            const mipLevelCount = 1;
+            const sdfMipTextures = [sdfTexture]; // Just use the main texture
 
             // Compute shader for voxel generation
             const voxelGenerateShaderCode = `
@@ -633,6 +638,55 @@
             const sdfCalculateShaderModule = device.createShaderModule({
                 code: sdfCalculateShaderCode,
             });
+            
+            // Compute shader for generating SDF mipmaps
+            const sdfMipmapShaderCode = `
+                @group(0) @binding(0) var srcTexture: texture_storage_3d<r32float, read>;
+                @group(0) @binding(1) var dstTexture: texture_storage_3d<r32float, write>;
+                
+                @compute @workgroup_size(4, 4, 4)
+                fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+                    let dstSize = textureDimensions(dstTexture);
+                    if (any(id >= dstSize)) {
+                        return;
+                    }
+                    
+                    // Sample 8 values from the source level (2x2x2 block)
+                    let srcCoord = id * 2u;
+                    var minDist = 999999.0;
+                    
+                    for (var dz = 0u; dz < 2u; dz++) {
+                        for (var dy = 0u; dy < 2u; dy++) {
+                            for (var dx = 0u; dx < 2u; dx++) {
+                                let coord = srcCoord + vec3<u32>(dx, dy, dz);
+                                let value = textureLoad(srcTexture, vec3<i32>(coord)).r;
+                                // For SDF, we want the minimum absolute distance
+                                if (abs(value) < abs(minDist)) {
+                                    minDist = value;
+                                }
+                            }
+                        }
+                    }
+                    
+                    textureStore(dstTexture, vec3<i32>(id), vec4<f32>(minDist, 0.0, 0.0, 0.0));
+                }
+            `;
+            
+            const sdfMipmapShaderModule = device.createShaderModule({
+                code: sdfMipmapShaderCode,
+            });
+            
+            // Create pipelines for each mip level generation
+            const sdfMipmapPipelines = [];
+            for (let i = 0; i < mipLevelCount - 1; i++) {
+                sdfMipmapPipelines.push(device.createComputePipeline({
+                    layout: 'auto',
+                    compute: {
+                        module: sdfMipmapShaderModule,
+                        entryPoint: 'main',
+                    },
+                }));
+            }
 
             // Create chunk info uniform buffer
             const chunkInfoBuffer = device.createBuffer({
@@ -707,8 +761,8 @@
                     return 0u; // Air
                 }
 
-                // Sample the SDF texture for a single chunk at given offset
-                fn sampleSDFChunk(pos: vec3<f32>, chunkOffsetX: f32, chunkOffsetZ: f32) -> f32 {
+                // Sample the SDF texture for a single chunk at given offset with adaptive LOD
+                fn sampleSDFChunk(pos: vec3<f32>, chunkOffsetX: f32, chunkOffsetZ: f32, lod: i32) -> f32 {
                     // This chunk's position in world space
                     let chunkWorldOffset = vec3<f32>(chunkOffsetX * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, chunkOffsetZ * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
                     let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
@@ -733,75 +787,103 @@
                     
                     // Clamp coordinates
                     let maxCoord = ${SDF_RESOLUTION} - 1;
-                    let c000 = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c100 = clamp(iCoord + vec3<i32>(1, 0, 0), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c010 = clamp(iCoord + vec3<i32>(0, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c110 = clamp(iCoord + vec3<i32>(1, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c001 = clamp(iCoord + vec3<i32>(0, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c101 = clamp(iCoord + vec3<i32>(1, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c011 = clamp(iCoord + vec3<i32>(0, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
-                    let c111 = clamp(iCoord + vec3<i32>(1, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
                     
-                    // Sample 8 corners
-                    let v000 = textureLoad(sdfData, c000).r;
-                    let v100 = textureLoad(sdfData, c100).r;
-                    let v010 = textureLoad(sdfData, c010).r;
-                    let v110 = textureLoad(sdfData, c110).r;
-                    let v001 = textureLoad(sdfData, c001).r;
-                    let v101 = textureLoad(sdfData, c101).r;
-                    let v011 = textureLoad(sdfData, c011).r;
-                    let v111 = textureLoad(sdfData, c111).r;
-                    
-                    // Trilinear interpolation
-                    let v00 = mix(v000, v100, frac.x);
-                    let v10 = mix(v010, v110, frac.x);
-                    let v01 = mix(v001, v101, frac.x);
-                    let v11 = mix(v011, v111, frac.x);
-                    let v0 = mix(v00, v10, frac.y);
-                    let v1 = mix(v01, v11, frac.y);
-                    let result = mix(v0, v1, frac.z);
-                    
-                    return result; // Already in world units from compute shader
+                    if (lod == 0) {
+                        // Full quality trilinear interpolation for near surface
+                        let c000 = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c100 = clamp(iCoord + vec3<i32>(1, 0, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c010 = clamp(iCoord + vec3<i32>(0, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c110 = clamp(iCoord + vec3<i32>(1, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c001 = clamp(iCoord + vec3<i32>(0, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c101 = clamp(iCoord + vec3<i32>(1, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c011 = clamp(iCoord + vec3<i32>(0, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c111 = clamp(iCoord + vec3<i32>(1, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        
+                        // Sample 8 corners
+                        let v000 = textureLoad(sdfData, c000).r;
+                        let v100 = textureLoad(sdfData, c100).r;
+                        let v010 = textureLoad(sdfData, c010).r;
+                        let v110 = textureLoad(sdfData, c110).r;
+                        let v001 = textureLoad(sdfData, c001).r;
+                        let v101 = textureLoad(sdfData, c101).r;
+                        let v011 = textureLoad(sdfData, c011).r;
+                        let v111 = textureLoad(sdfData, c111).r;
+                        
+                        // Trilinear interpolation
+                        let v00 = mix(v000, v100, frac.x);
+                        let v10 = mix(v010, v110, frac.x);
+                        let v01 = mix(v001, v101, frac.x);
+                        let v11 = mix(v011, v111, frac.x);
+                        let v0 = mix(v00, v10, frac.y);
+                        let v1 = mix(v01, v11, frac.y);
+                        return mix(v0, v1, frac.z);
+                    } else if (lod == 1) {
+                        // Medium quality - bilinear interpolation (4 samples)
+                        let zSlice = iCoord.z;
+                        let c00 = clamp(vec3<i32>(iCoord.xy, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c10 = clamp(vec3<i32>(iCoord.x + 1, iCoord.y, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c01 = clamp(vec3<i32>(iCoord.x, iCoord.y + 1, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c11 = clamp(vec3<i32>(iCoord.x + 1, iCoord.y + 1, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        
+                        let v00 = textureLoad(sdfData, c00).r;
+                        let v10 = textureLoad(sdfData, c10).r;
+                        let v01 = textureLoad(sdfData, c01).r;
+                        let v11 = textureLoad(sdfData, c11).r;
+                        
+                        let v0 = mix(v00, v10, frac.x);
+                        let v1 = mix(v01, v11, frac.x);
+                        return mix(v0, v1, frac.y);
+                    } else {
+                        // Low quality - nearest neighbor (1 sample)
+                        let coord = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
+                        return textureLoad(sdfData, coord).r;
+                    }
                 }
                 
-                // Sample SDF from all chunks in the grid - optimized version
-                fn sampleSDF(pos: vec3<f32>) -> f32 {
-                    let chunkSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                // Adaptive SDF sampling based on expected distance
+                fn sampleSDFAdaptive(pos: vec3<f32>, expectedDist: f32) -> f32 {
+                    // Choose mip level based on expected distance
+                    var lod = 0;
+                    if (abs(expectedDist) > 10.0) {
+                        lod = 2; // Use quarter resolution far from surface
+                    } else if (abs(expectedDist) > 5.0) {
+                        lod = 1; // Use half resolution at medium distance
+                    }
+                    // else use full resolution (lod = 0) near surface
                     
-                    // Find which chunk coordinate this position is in
+                    let chunkSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
                     let chunkCoord = floor(pos / chunkSize);
                     let halfGrid = i32(uniforms.chunk_grid_size) / 2;
                     
-                    // Fast path: if we're clearly inside a single chunk, only sample that one
+                    // Fast path for single chunk
                     let localInChunk = pos - chunkCoord * chunkSize;
                     if (all(localInChunk > vec3<f32>(8.0)) && all(localInChunk < vec3<f32>(chunkSize - 8.0))) {
                         let cx = i32(chunkCoord.x);
                         let cz = i32(chunkCoord.z);
                         if (cx >= -halfGrid && cx <= halfGrid && cz >= -halfGrid && cz <= halfGrid) {
-                            return sampleSDFChunk(pos, f32(cx), f32(cz));
+                            return sampleSDFChunk(pos, f32(cx), f32(cz), lod);
                         }
                     }
                     
-                    // Near chunk boundaries - check neighbors
+                    // Near boundaries - sample neighbors
                     var minDist = 100.0;
-                    
-                    // Check current chunk and neighbors (3x3 for seamless boundaries)
                     for (var dx = -1; dx <= 1; dx++) {
                         for (var dz = -1; dz <= 1; dz++) {
                             let cx = i32(chunkCoord.x) + dx;
                             let cz = i32(chunkCoord.z) + dz;
-                            
-                            // Skip chunks outside the grid
-                            if (cx < -halfGrid || cx > halfGrid || cz < -halfGrid || cz > halfGrid) {
-                                continue;
+                            if (cx >= -halfGrid && cx <= halfGrid && cz >= -halfGrid && cz <= halfGrid) {
+                                let dist = sampleSDFChunk(pos, f32(cx), f32(cz), lod);
+                                minDist = min(minDist, dist);
                             }
-                            
-                            let dist = sampleSDFChunk(pos, f32(cx), f32(cz));
-                            minDist = min(minDist, dist);
                         }
                     }
-                    
                     return minDist;
+                }
+                
+                // Sample SDF from all chunks - now just calls adaptive version with default LOD
+                fn sampleSDF(pos: vec3<f32>) -> f32 {
+                    // Start with no expected distance (use high quality)
+                    return sampleSDFAdaptive(pos, 0.0);
                 }
 
                 // Direct voxel sampling
@@ -990,7 +1072,7 @@
                     let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
                     let maxDist = worldSize * 10.0; // Allow marching far outside world
                     
-                    var lastD = 999999.0;
+                    var lastD = 10.0; // Start with medium distance assumption
                     var result: RayResult;
                     result.t = -1.0;
                     result.confidence = 1.0;
@@ -1000,7 +1082,8 @@
                     
                     for (var i = 0; i < maxIterations; i++) {
                         let p = ro + rd * t;
-                        let d = map(p);
+                        // Use adaptive sampling with the last distance as a hint
+                        let d = sampleSDFAdaptive(p, lastD);
                         
                         // Clear hit
                         let threshold = 0.0001 + t * 0.00001;
@@ -1453,10 +1536,11 @@
                 code: renderShaderCode,
             });
 
-            // Create sampler for SDF texture
-            const sampler = device.createSampler({
-                magFilter: 'nearest',
-                minFilter: 'nearest',
+            // Create sampler for SDF texture with mipmap support
+            const sdfSampler = device.createSampler({
+                magFilter: 'linear',
+                minFilter: 'linear',
+                mipmapFilter: 'linear', // Enable mipmap interpolation
             });
 
             // Generate terrain for a chunk at given world offset
@@ -1551,6 +1635,8 @@
                 const sdfWorkgroups = Math.ceil(SDF_RESOLUTION / 4);
                 sdfPass.dispatchWorkgroups(sdfWorkgroups, sdfWorkgroups, sdfWorkgroups);
                 sdfPass.end();
+                
+                // No mipmap generation needed - we're simulating LOD in the shader
                 
                 device.queue.submit([encoder.finish()]);
                 
@@ -1839,6 +1925,7 @@
                 entries: [
                     { binding: 0, resource: { buffer: uniformBuffer } },
                     { binding: 1, resource: sdfTexture.createView() },
+                    // voxelData (binding 2) is not used in fragment shader, so WebGPU optimizes it out
                 ],
             });
 

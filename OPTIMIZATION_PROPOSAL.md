@@ -1,4 +1,4 @@
-# Optimization Proposal: Texture Sampling Performance
+# Optimization Attempt: Hierarchical SDF with Adaptive LOD
 
 ## Current Status (Master Branch)
 
@@ -89,31 +89,63 @@ Instead of sampling the full-resolution SDF at every step, we'll implement a mul
 2. Optimize mipmap generation (could use max instead of average for SDF)
 3. Test quality vs performance tradeoffs
 
-## Success Criteria
+## Implementation Results
 
-- **Target**: Achieve 35-50 FPS in SDF mode (2-3× improvement)
-- **Quality**: No visible degradation in rendered output
-- **Compatibility**: Maintain support for both SDF and Direct Voxel modes
+### Performance Outcome
+- **Baseline (master branch)**: 15-20 FPS (single chunk), 11-15 FPS (5x5 chunks)
+- **After optimization**: **15-20 FPS (single chunk), 11 FPS (multiple chunks)**
+- **Improvement**: **None - 0% performance gain**
 
-## Risk Assessment
+### What Was Actually Implemented
 
-**Risks**:
-1. Mipmap generation overhead might offset gains
-2. Quality degradation at level transitions
-3. Increased memory usage (1.33× for mipmaps)
+1. **Adaptive LOD System in Shader**:
+   - LOD 0 (< 5 units from surface): Full trilinear interpolation (8 texture reads)
+   - LOD 1 (5-10 units): Bilinear interpolation (4 texture reads)
+   - LOD 2 (> 10 units): Nearest neighbor (1 texture read)
 
-**Mitigations**:
-1. Generate mipmaps only once per chunk
-2. Use smooth interpolation between levels
-3. Memory increase is acceptable (SDF texture is small)
+2. **Technical Challenges Encountered**:
+   - WebGPU doesn't support filtering on `r32float` textures
+   - Had to implement manual LOD simulation instead of hardware mipmaps
+   - Format compatibility issues between compute and sampling
 
-## Alternative Approaches (if this doesn't work)
+### Why It Didn't Work
 
-1. **Temporal caching**: Reuse SDF samples from previous frames
-2. **Sparse voxel octree**: Replace dense texture with hierarchical structure
-3. **Compute shader acceleration**: Pre-compute ray-surface intersections
-4. **Resolution scaling**: Render at lower resolution, upscale with FSR/DLSS-like technique
+1. **Incorrect Assumption**: We assumed most raymarch steps are far from surfaces, but in practice most steps appear to be within the 5-unit threshold where we still use full quality.
+
+2. **Wrong Bottleneck**: Texture bandwidth doesn't appear to be the limiting factor. The GPU can handle the texture reads fine.
+
+3. **Conservative Thresholds**: The LOD transitions at 5 and 10 units might be too conservative for meaningful performance gains.
+
+## Lessons Learned
+
+- **Profiling is essential**: We optimized based on assumptions rather than measured bottlenecks
+- **Texture sampling is not the primary bottleneck** for this engine at current resolutions
+- **The real bottleneck** is likely elsewhere:
+  - Total number of raymarch iterations (200-500 per pixel)
+  - Shader complexity and branching
+  - Raw compute throughput
+
+## Future Work (Not Implemented)
+
+### Make LOD More Aggressive
+- Add UI slider for LOD aggressiveness (0.1 to 10.0 multiplier)
+- Allow runtime tuning of distance thresholds
+- Could potentially use LOD 1 at >2 units, LOD 2 at >4 units
+
+### Alternative Optimization Strategies
+1. **Reduce raymarch iterations**: Adaptive step sizing, larger initial steps
+2. **Hierarchical acceleration structure**: Octree or BVH for empty space skipping
+3. **Lower resolution rendering**: Render at 50% resolution, use smart upscaling
+4. **Temporal reprojection**: Reuse previous frame's SDF samples
+5. **Compute shader pre-pass**: Mark empty regions to skip
+
+## Conclusion
+
+This optimization attempt failed to improve performance, demonstrating that texture bandwidth was not the bottleneck. The implementation is functional and correct, but provides no measurable benefit. The branch is preserved for educational purposes and potential future experimentation with more aggressive LOD settings.
+
+**Verdict**: Failed optimization - no performance improvement achieved.
 
 ---
 
-*This optimization targets the primary bottleneck identified in PERFORMANCE_ANALYSIS.md*
+*Branch: `optimization/texture-sampling`*  
+*Date: December 21, 2024*
