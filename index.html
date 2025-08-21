@@ -581,13 +581,9 @@
                     
                     // Check if position is outside chunk bounds
                     if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
-                        // Calculate distance to chunk boundary
-                        let boxMin = chunkWorldOffset;
-                        let boxMax = chunkWorldOffset + vec3<f32>(worldSize);
-                        let boxCenter = (boxMin + boxMax) * 0.5;
-                        let boxHalfSize = (boxMax - boxMin) * 0.5;
-                        let d = abs(pos - boxCenter) - boxHalfSize;
-                        return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+                        // Return a large value to indicate we're outside this chunk
+                        // The min operation in sampleSDF will ignore this chunk
+                        return 999999.0;
                     }
                     
                     // Inside chunk - sample the SDF data
