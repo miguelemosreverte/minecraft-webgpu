@@ -579,19 +579,11 @@
                     // Convert from world position to local chunk position
                     let localPos = pos - chunkWorldOffset;
                     
-                    // Quick bounds check with early exit
-                    if (any(localPos < vec3<f32>(-2.0)) || any(localPos >= vec3<f32>(worldSize + 2.0))) {
-                        // Return a large value to indicate we're outside this chunk
-                        return 999999.0;
-                    }
-                    
-                    // More precise bounds check
+                    // Check if position is outside chunk bounds
                     if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
-                        // We're in the boundary region - return distance to chunk
-                        let boxCenter = chunkWorldOffset + vec3<f32>(worldSize * 0.5);
-                        let boxHalfSize = vec3<f32>(worldSize * 0.5);
-                        let d = abs(pos - boxCenter) - boxHalfSize;
-                        return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+                        // Outside chunk bounds - don't sample this chunk
+                        // Return a value that won't interfere with raymarching
+                        return 100.0;
                     }
                     
                     // Inside chunk - sample the SDF data
@@ -654,11 +646,11 @@
                     }
                     
                     // Near chunk boundaries - check neighbors
-                    var minDist = 999999.0;
+                    var minDist = 100.0;
                     
-                    // Optimize loop: only check 4 chunks most of the time
-                    for (var dx = 0; dx <= 1; dx++) {
-                        for (var dz = 0; dz <= 1; dz++) {
+                    // Check current chunk and neighbors (3x3 for seamless boundaries)
+                    for (var dx = -1; dx <= 1; dx++) {
+                        for (var dz = -1; dz <= 1; dz++) {
                             let cx = i32(chunkCoord.x) + dx;
                             let cz = i32(chunkCoord.z) + dz;
                             
