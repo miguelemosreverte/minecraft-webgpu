@@ -345,9 +345,9 @@ impl State {
             sdf_texture,
             voxel_texture,
             sdf_sampler,
-            camera_pos: Point3::new(camera_x, camera_y, camera_z),
-            camera_yaw: 2.607, // Look southwest (149.4 degrees in radians)
-            camera_pitch: -0.391, // Look down slightly (-22.4 degrees in radians)
+            camera_pos: Point3::new(31.1, 114.0, 99.1),
+            camera_yaw: 3.654, // 209.19 degrees in radians
+            camera_pitch: 1.166, // 66.81 degrees in radians (looking up steeply)
             camera_velocity: Vector3::new(0.0, 0.0, 0.0),
             mouse_captured: false,
             mouse_delta: (0.0, 0.0),
