@@ -371,6 +371,11 @@ impl State {
         const SIZE: usize = 256;
         const VOXEL_SIZE: f32 = 1.0;
         
+        // Helper function for 3D distance
+        fn vec3_length(x: f32, y: f32, z: f32) -> f32 {
+            (x * x + y * y + z * z).sqrt()
+        }
+        
         // Use voxel-aligned SDF for blocky Minecraft-like terrain
         let mut data = vec![100.0f32; SIZE * SIZE * SIZE];
         
@@ -391,28 +396,23 @@ impl State {
                     // We want blocky terrain, so we quantize to voxel boundaries
                     let voxel_height = height.floor();
                     
-                    if world_y < voxel_height {
-                        // Inside terrain - calculate distance to top surface
-                        // For voxels, we want the distance to the nearest voxel face
-                        let dist_to_top = world_y - voxel_height;
-                        let dist_to_bottom = world_y - (world_y.floor());
-                        let dist_to_sides = 0.5; // Distance to voxel sides
-                        
-                        // Use the minimum distance to any voxel face
-                        data[idx] = dist_to_top.max(dist_to_bottom).max(-dist_to_sides);
-                    } else if world_y < voxel_height + 1.0 {
-                        // At the surface voxel
-                        let local_y = world_y - voxel_height;
-                        data[idx] = local_y - 0.5; // Distance from voxel center
+                    // Simple voxel SDF with sharp transitions
+                    let voxel_y = voxel_height.floor();
+                    
+                    if world_y < voxel_y - 0.5 {
+                        // Deep inside terrain - negative distance
+                        data[idx] = -0.5;
+                    } else if world_y < voxel_y {
+                        // Near top surface of voxel
+                        let dist = world_y - voxel_y;
+                        data[idx] = dist;
+                    } else if world_y < voxel_y + 0.01 {
+                        // Right at the surface - very small positive distance
+                        data[idx] = 0.001;
                     } else {
                         // Above terrain
-                        data[idx] = world_y - voxel_height - 0.5;
-                    }
-                    
-                    // Make the SDF more voxel-like by quantizing
-                    if data[idx].abs() < 0.5 {
-                        // Near a voxel boundary
-                        data[idx] = data[idx].signum() * 0.1; // Small distance to create sharp edges
+                        let dist = world_y - voxel_y;
+                        data[idx] = dist.min(5.0); // Cap distance for numerical stability
                     }
                 }
             }

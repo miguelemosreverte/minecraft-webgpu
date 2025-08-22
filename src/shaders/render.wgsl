@@ -97,9 +97,10 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
     result.sdf_samples = 0u;
     result.normal_calcs = 0u;
     
-    var t = 0.1;
+    var t = 0.01; // Start closer
     let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0;
-    let max_iterations = 512u;
+    let max_iterations = 512u; // Balanced iteration count
+    var last_sign = 1.0;
     
     for (var i = 0u; i < max_iterations; i++) {
         result.iterations++;
@@ -108,21 +109,43 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
         let d = sample_sdf(p);
         result.sdf_samples++;
         
-        // Adaptive threshold based on distance
-        let threshold = 0.0001 + t * 0.00001;
+        // Check for sign change (we crossed a surface)
+        let current_sign = sign(d);
+        if (i > 0u && current_sign != last_sign && abs(d) < 1.0) {
+            // We crossed a surface, back up and refine with binary search
+            var t_start = t - abs(d) * 2.0; // Back up by last distance
+            var t_end = t;
+            for (var j = 0u; j < 10u; j++) { // More iterations for precision
+                let t_mid = (t_start + t_end) * 0.5;
+                let p_mid = ro + rd * t_mid;
+                let d_mid = sample_sdf(p_mid);
+                result.sdf_samples++;
+                if (sign(d_mid) == last_sign) {
+                    t_start = t_mid;
+                } else {
+                    t_end = t_mid;
+                }
+            }
+            result.t = (t_start + t_end) * 0.5;
+            return result;
+        }
+        last_sign = current_sign;
+        
+        // Hit detection with adaptive threshold
+        let threshold = 0.0005 + t * 0.000001;
         if (abs(d) < threshold) {
             result.t = t;
             return result;
         }
         
-        // Adaptive step size
-        var step_mult = 0.95;
-        if (t > max_dist * 0.5) {
-            step_mult = 1.5;
-        } else if (d < 0.5) {
-            step_mult = 0.7;
-        } else if (d < 0.1) {
+        // Adaptive step size - more conservative overall
+        var step_mult = 0.7; // Default conservative
+        if (abs(d) < 0.1) {
+            step_mult = 0.3; // Very careful near surfaces
+        } else if (abs(d) < 0.5) {
             step_mult = 0.5;
+        } else if (t > max_dist * 0.7) {
+            step_mult = 1.2; // Can be more aggressive when far
         }
         
         t = t + max(abs(d) * step_mult, 0.0001);
