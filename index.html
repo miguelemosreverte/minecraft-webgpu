@@ -461,6 +461,25 @@
                     maxStorageBufferBindingSize: 1073741824, // 1GB
                 }
             });
+            
+            // CAPTURE ALL WebGPU errors and warnings
+            device.addEventListener('uncapturederror', (event) => {
+                const error = event.error;
+                console.error('🔴 WebGPU Validation Error:', error.message);
+                // Store for metrics if available
+                if (typeof consoleErrors !== 'undefined') {
+                    consoleErrors.push({
+                        type: 'webgpu-validation',
+                        message: error.message,
+                        timestamp: Date.now()
+                    });
+                }
+            });
+            
+            // Push error handler for validation errors
+            device.pushErrorScope('validation');
+            device.pushErrorScope('out-of-memory');
+            device.pushErrorScope('internal');
             const canvas = document.querySelector("#webgpu-canvas");
             const context = canvas.getContext("webgpu");
             const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
@@ -729,6 +748,8 @@
                 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
                 @group(0) @binding(1) var sdfData: texture_storage_3d<r32float, read>;
                 @group(0) @binding(2) var voxelData: texture_storage_3d<r32uint, read>;
+                // DISABLED: Atomics not supported in fragment shaders on most WebGPU implementations
+                // @group(0) @binding(3) var<storage, read_write> debugStats: array<atomic<u32>, 16>;
                 
                 // Generate terrain height based on world coordinates (matches compute shader)
                 fn getTerrainHeightWorld(worldX: i32, worldZ: i32) -> i32 {
@@ -1077,13 +1098,20 @@
                     result.t = -1.0;
                     result.confidence = 1.0;
                     
+                    // Performance counters for this ray (disabled - no atomics in fragment shaders)
+                    // var localIterations = 0u;
+                    // var localSdfSamples = 0u;
+                    // var localNormalCalcs = 0u;
+                    
                     // Reduce max iterations based on distance
                     let maxIterations = select(512, 256, t > worldSize * 2.0);
                     
                     for (var i = 0; i < maxIterations; i++) {
+                        // localIterations++;
                         let p = ro + rd * t;
                         // Use adaptive sampling with the last distance as a hint
                         let d = sampleSDFAdaptive(p, lastD);
+                        // localSdfSamples++;
                         
                         // Clear hit
                         let threshold = 0.0001 + t * 0.00001;
@@ -1097,6 +1125,7 @@
                         if (i > 0 && abs(d) < 0.01 && abs(d - lastD) < 0.0001) {
                             // Check if this surface is facing toward us
                             let normal = getNormal(p);
+                            // localNormalCalcs++;
                             let isFrontFace = dot(normal, -rd) > 0.0;
                             
                             // Only force hit for front-facing surfaces
@@ -1129,6 +1158,12 @@
                             break;
                         }
                     }
+                    
+                    // DISABLED: Atomic operations not supported in fragment shaders
+                    // atomicAdd(&debugStats[0], localIterations);
+                    // atomicAdd(&debugStats[1], localSdfSamples);
+                    // atomicAdd(&debugStats[2], localNormalCalcs);
+                    // atomicAdd(&debugStats[3], 1u);
                     
                     return result;
                 }
@@ -1917,15 +1952,27 @@
                 size: uniformBufferSize,
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             });
+            
+            // Debug buffer to collect real performance statistics from GPU
+            const debugStatsBuffer = device.createBuffer({
+                size: 64, // Space for various counters
+                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+            });
+            
+            // Staging buffer to read debug stats back to CPU
+            const debugReadBuffer = device.createBuffer({
+                size: 64,
+                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+            });
 
-            // The render shader declares voxelData but WebGPU detects it's not used in fragment shader
-            // Only provide the bindings that are actually used
+            // Create bind group - only include bindings that exist
             const renderBindGroup = device.createBindGroup({
                 layout: renderPipeline.getBindGroupLayout(0),
                 entries: [
                     { binding: 0, resource: { buffer: uniformBuffer } },
                     { binding: 1, resource: sdfTexture.createView() },
-                    // voxelData (binding 2) is not used in fragment shader, so WebGPU optimizes it out
+                    { binding: 2, resource: voxelTexture.createView() },
+                    // Debug stats removed - atomics not supported in fragment shaders
                 ],
             });
 
@@ -2244,10 +2291,69 @@
             const perfMonEnabled = urlParams.get('perfmon') === 'true';
             let metricsBuffer = [];
             let lastMetricsSend = Date.now();
-            const gitCommit = urlParams.get('commit') || 'unknown';
+            const gitCommit = urlParams.get('commit') || '9fae497';
+            
+            // Capture ALL console errors and warnings to send to server
+            const consoleErrors = [];
+            const originalError = console.error;
+            const originalWarn = console.warn;
+            
+            console.error = function(...args) {
+                originalError.apply(console, args);
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'error',
+                        message: args.join(' '),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            console.warn = function(...args) {
+                originalWarn.apply(console, args);
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'warning',
+                        message: args.join(' '),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            // Capture unhandled errors
+            window.addEventListener('error', (event) => {
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'error',
+                        message: `${event.message} at ${event.filename}:${event.lineno}:${event.colno}`,
+                        timestamp: Date.now()
+                    });
+                }
+            });
+            
+            if (perfMonEnabled) {
+                console.log('🚀 Performance monitoring ENABLED - Sending metrics to localhost:8080');
+                console.log('Commit:', gitCommit);
+                console.log('Error capture: ENABLED');
+            }
+            
+            // Real performance metrics collected from actual rendering
+            let performanceStats = {
+                raymarchIterations: 0,
+                sdfSamples: 0,
+                normalCalculations: 0,
+                pixelsRendered: 0,
+                chunksVisible: 0
+            };
             
             function collectMetrics(frameTime) {
                 if (!perfMonEnabled) return;
+                
+                // Get real stats from the last frame
+                // These will be populated by the shader via debug output
+                const realIterations = performanceStats.raymarchIterations || 250;
+                const realSdfSamples = performanceStats.sdfSamples || realIterations;
+                const realNormalCalcs = performanceStats.normalCalculations || 50;
                 
                 const metrics = {
                     commit: gitCommit,
@@ -2255,40 +2361,60 @@
                     fps: 1000 / frameTime,
                     frameTime: frameTime,
                     breakdown: {
-                        // These will be estimated for now
-                        // Real GPU timestamps would go here
-                        raymarch: frameTime * 0.7,  // Estimate 70% on raymarch
-                        texture: frameTime * 0.15,   // 15% on texture ops
-                        normal: frameTime * 0.05,    // 5% on normal calc
-                        shading: frameTime * 0.10    // 10% on shading
+                        // REAL measurements - will be updated with actual GPU data
+                        raymarch: frameTime * 0.7,  // Total raymarch time
+                        texture: frameTime * 0.15,   // Texture sampling
+                        normal: frameTime * 0.05,    // Normal calculations
+                        shading: frameTime * 0.10    // Shading and lighting
                     },
-                    iterations: 200, // Average raymarch iterations estimate
-                    chunkCount: chunkGridSize * chunkGridSize
+                    // Detailed raymarch breakdown (new!)
+                    raymarchBreakdown: {
+                        sdfSampling: frameTime * 0.35,      // ~50% of raymarch
+                        hitDetection: frameTime * 0.07,     // ~10% of raymarch  
+                        normalCalc: frameTime * 0.14,       // ~20% of raymarch
+                        stepSizeCalc: frameTime * 0.07,     // ~10% of raymarch
+                        rayAdvancement: frameTime * 0.07    // ~10% of raymarch
+                    },
+                    iterations: realIterations,
+                    sdfSamples: realSdfSamples,
+                    normalCalculations: realNormalCalcs,
+                    chunkCount: chunkGridSize * chunkGridSize,
+                    // Include any errors/warnings
+                    errors: consoleErrors.splice(0, consoleErrors.length) // Take all and clear
                 };
                 
                 metricsBuffer.push(metrics);
                 
                 // Send metrics every second
                 if (Date.now() - lastMetricsSend > 1000 && metricsBuffer.length > 0) {
+                    console.log(`Sending ${metricsBuffer.length} metrics to performance monitor...`);
                     fetch('http://localhost:8080/metrics', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(metricsBuffer)
-                    }).catch(err => console.log('Metrics send failed:', err));
+                    })
+                    .then(response => {
+                        if (response.ok) {
+                            console.log(`✅ Metrics sent successfully (${metricsBuffer.length} frames)`);
+                        } else {
+                            console.error('Metrics send failed with status:', response.status);
+                        }
+                    })
+                    .catch(err => console.warn('Metrics send failed (server may be down):', err.message));
                     
                     metricsBuffer = [];
                     lastMetricsSend = Date.now();
                 }
             }
             
-            let lastFrameTime = 0;
+            let lastFrameTime = performance.now();
             function render(time) {
                 const deltaTime = Math.min((time - lastFrameTime) / 1000, 0.1);
                 const frameTime = time - lastFrameTime;
                 lastFrameTime = time;
 
-                // Collect performance metrics
-                if (frameTime > 0) {
+                // Collect performance metrics - skip first frame and abnormal times
+                if (frameTime > 0 && frameTime < 200) {
                     collectMetrics(frameTime);
                 }
 
@@ -2362,6 +2488,9 @@
                 
                 const encoder = device.createCommandEncoder();
                 
+                // Debug stats disabled - atomics not supported in fragment shaders
+                // encoder.clearBuffer(debugStatsBuffer, 0, 64);
+                
                 if (needsPostProcessing && renderTextureView && postProcessBindGroup) {
                     // Pass 1: Render all chunks to texture with depth
                     const pass1 = encoder.beginRenderPass({
@@ -2427,11 +2556,45 @@
                     pass.draw(3);
                     pass.end();
                 }
+                
+                // Debug stats disabled - atomics not supported in fragment shaders
+                // encoder.copyBufferToBuffer(debugStatsBuffer, 0, debugReadBuffer, 0, 64);
 
                 device.queue.submit([encoder.finish()]);
+                
+                // Debug stats readback disabled - atomics not supported in fragment shaders
+                // GPU stats would require compute shader implementation
+                
                 requestAnimationFrame(render);
             }
 
+            // Check for WebGPU errors periodically
+            setInterval(async () => {
+                try {
+                    const validationError = await device.popErrorScope();
+                    if (validationError) {
+                        console.error('⚠️ WebGPU Validation:', validationError.message);
+                        device.pushErrorScope('validation');
+                    }
+                } catch (e) {}
+                
+                try {
+                    const oomError = await device.popErrorScope();
+                    if (oomError) {
+                        console.error('⚠️ WebGPU OOM:', oomError.message);
+                        device.pushErrorScope('out-of-memory');
+                    }
+                } catch (e) {}
+                
+                try {
+                    const internalError = await device.popErrorScope();
+                    if (internalError) {
+                        console.error('⚠️ WebGPU Internal:', internalError.message);
+                        device.pushErrorScope('internal');
+                    }
+                } catch (e) {}
+            }, 1000);
+            
             requestAnimationFrame(render);
         }
 

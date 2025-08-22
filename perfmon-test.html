@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Performance Monitor Test</title>
+</head>
+<body>
+    <h1>Simulating Performance Metrics</h1>
+    <div id="status">Sending metrics...</div>
+    
+    <script>
+    // Simulate performance metrics
+    function sendMetrics() {
+        const metrics = [];
+        
+        // Generate 10 sample metrics
+        for(let i = 0; i < 10; i++) {
+            metrics.push({
+                commit: "test-commit",
+                timestamp: Date.now() + i * 100,
+                fps: 15 + Math.random() * 5,  // 15-20 FPS
+                frameTime: 50 + Math.random() * 16.67,  // 50-66.67ms
+                breakdown: {
+                    raymarch: 35 + Math.random() * 10,  // 70% of frame time
+                    texture: 7.5 + Math.random() * 2.5,  // 15%
+                    normal: 2.5 + Math.random() * 1,     // 5%
+                    shading: 5 + Math.random() * 2       // 10%
+                },
+                iterations: 200 + Math.floor(Math.random() * 100),
+                chunkCount: 5
+            });
+        }
+        
+        fetch('http://localhost:8082/metrics', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(metrics)
+        })
+        .then(response => response.text())
+        .then(data => {
+            document.getElementById('status').textContent = 'Metrics sent: ' + data;
+        })
+        .catch(error => {
+            document.getElementById('status').textContent = 'Error: ' + error;
+        });
+    }
+    
+    // Send metrics every second for 10 seconds
+    let count = 0;
+    const interval = setInterval(() => {
+        sendMetrics();
+        count++;
+        if(count >= 10) {
+            clearInterval(interval);
+            document.getElementById('status').textContent = 'Done sending metrics!';
+        }
+    }, 1000);
+    </script>
+</body>
+</html>

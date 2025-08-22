@@ -1,0 +1,29 @@
+[package]
+name = "voxel-engine-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu = "0.19"
+winit = "0.29"
+env_logger = "0.11"
+log = "0.4"
+pollster = "0.3"
+bytemuck = { version = "1.14", features = ["derive"] }
+cgmath = "0.18"
+anyhow = "1.0"
+instant = "0.1"
+image = "0.24"
+
+# Performance monitoring
+tracy-client = { version = "0.17", features = ["enable"] }
+chrono = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.dev]
+opt-level = 1  # Some optimization even in debug
+
+[profile.release]
+lto = true
+codegen-units = 1

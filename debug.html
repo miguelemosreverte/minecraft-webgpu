@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebGPU Debug</title>
+    <style>
+        body { font-family: monospace; padding: 20px; background: #1a1a1a; color: #0f0; }
+        #console { background: #000; padding: 10px; height: 80vh; overflow-y: auto; border: 1px solid #0f0; }
+        .error { color: #f00; }
+        .warning { color: #fa0; }
+        .info { color: #0ff; }
+    </style>
+</head>
+<body>
+    <h1>WebGPU Debug Console</h1>
+    <iframe id="game" src="http://localhost:8000/index.html?perfmon=true" width="400" height="300"></iframe>
+    <div id="console"></div>
+    
+    <script>
+    const consoleDiv = document.getElementById('console');
+    let logs = [];
+    
+    function addLog(type, message) {
+        const time = new Date().toISOString().substr(11, 12);
+        const log = `[${time}] [${type}] ${message}`;
+        logs.push(log);
+        
+        const div = document.createElement('div');
+        div.className = type;
+        div.textContent = log;
+        consoleDiv.appendChild(div);
+        consoleDiv.scrollTop = consoleDiv.scrollHeight;
+    }
+    
+    // Intercept iframe console
+    window.addEventListener('message', (e) => {
+        if (e.data.type) {
+            addLog(e.data.type, e.data.message);
+        }
+    });
+    
+    // Check iframe periodically
+    setInterval(() => {
+        try {
+            const iframe = document.getElementById('game');
+            if (iframe && iframe.contentWindow) {
+                // Try to access console
+                iframe.contentWindow.console._logs?.forEach(log => {
+                    addLog(log.type, log.message);
+                });
+            }
+        } catch (e) {
+            // Cross-origin
+        }
+    }, 1000);
+    
+    // Also monitor main console
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    
+    console.error = function(...args) {
+        originalError.apply(console, args);
+        addLog('error', args.join(' '));
+    };
+    
+    console.warn = function(...args) {
+        originalWarn.apply(console, args);
+        addLog('warning', args.join(' '));
+    };
+    
+    addLog('info', 'Debug console started');
+    </script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+// Voxel Engine Rendering Shader
+// Ported from WebGPU JavaScript to native WGPU
+
+struct Uniforms {
+    camera_pos: vec4<f32>,
+    camera_mat_col0: vec4<f32>,
+    camera_mat_col1: vec4<f32>,
+    camera_mat_col2: vec4<f32>,
+    resolution: vec2<f32>,
+    time: f32,
+    render_mode: f32,  // 0=SDF, 1=Direct Voxel
+    aa_mode: f32,
+    chunk_grid_size: f32,
+    padding: vec2<f32>,
+}
+
+struct PerformanceStats {
+    total_iterations: atomic<u32>,
+    total_sdf_samples: atomic<u32>,
+    total_normal_calcs: atomic<u32>,
+    total_rays: atomic<u32>,
+    frame_time_us: atomic<u32>,
+    raymarch_time_us: atomic<u32>,
+    texture_time_us: atomic<u32>,
+    shading_time_us: atomic<u32>,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var sdf_data: texture_3d<f32>;
+@group(0) @binding(2) var sdf_sampler: sampler;
+@group(0) @binding(3) var voxel_data: texture_3d<u32>;
+
+const WORLD_SIZE: i32 = 256;
+const VOXEL_SIZE: f32 = 1.0;
+const SDF_RESOLUTION: i32 = 256;
+
+// SDF sampling with trilinear interpolation
+fn sample_sdf(pos: vec3<f32>) -> f32 {
+    let sdf_scale = vec3<f32>(f32(SDF_RESOLUTION)) / (vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE);
+    let sdf_pos = pos * sdf_scale;
+    
+    let p000 = vec3<i32>(floor(sdf_pos));
+    let p111 = p000 + vec3<i32>(1);
+    
+    // Bounds check
+    if (any(p000 < vec3<i32>(0)) || any(p111 >= vec3<i32>(SDF_RESOLUTION))) {
+        return 100.0;
+    }
+    
+    let f = fract(sdf_pos);
+    
+    // Sample 8 corners for trilinear interpolation
+    let v000 = textureLoad(sdf_data, p000, 0).r;
+    let v001 = textureLoad(sdf_data, vec3<i32>(p000.x, p000.y, p111.z), 0).r;
+    let v010 = textureLoad(sdf_data, vec3<i32>(p000.x, p111.y, p000.z), 0).r;
+    let v011 = textureLoad(sdf_data, vec3<i32>(p000.x, p111.y, p111.z), 0).r;
+    let v100 = textureLoad(sdf_data, vec3<i32>(p111.x, p000.y, p000.z), 0).r;
+    let v101 = textureLoad(sdf_data, vec3<i32>(p111.x, p000.y, p111.z), 0).r;
+    let v110 = textureLoad(sdf_data, vec3<i32>(p111.x, p111.y, p111.z), 0).r;
+    let v111 = textureLoad(sdf_data, p111, 0).r;
+    
+    // Trilinear interpolation
+    let v00 = mix(v000, v100, f.x);
+    let v01 = mix(v001, v101, f.x);
+    let v10 = mix(v010, v110, f.x);
+    let v11 = mix(v011, v111, f.x);
+    let v0 = mix(v00, v10, f.y);
+    let v1 = mix(v01, v11, f.y);
+    
+    return mix(v0, v1, f.z);
+}
+
+fn get_normal(p: vec3<f32>) -> vec3<f32> {
+    let eps = 0.01;
+    let h = vec2<f32>(eps, 0.0);
+    
+    return normalize(vec3<f32>(
+        sample_sdf(p + h.xyy) - sample_sdf(p - h.xyy),
+        sample_sdf(p + h.yxy) - sample_sdf(p - h.yxy),
+        sample_sdf(p + h.yyx) - sample_sdf(p - h.yyx)
+    ));
+}
+
+struct RayResult {
+    t: f32,
+    iterations: u32,
+    sdf_samples: u32,
+    normal_calcs: u32,
+}
+
+fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
+    var result: RayResult;
+    result.t = -1.0;
+    result.iterations = 0u;
+    result.sdf_samples = 0u;
+    result.normal_calcs = 0u;
+    
+    var t = 0.01;
+    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0; // Reduced max distance
+    let max_iterations = 128u; // Reduced iterations for debugging
+    
+    for (var i = 0u; i < max_iterations; i++) {
+        result.iterations++;
+        
+        let p = ro + rd * t;
+        let d = sample_sdf(p);
+        result.sdf_samples++;
+        
+        let threshold = 0.01; // Larger threshold for debugging
+        if (abs(d) < threshold) {
+            result.t = t;
+            return result;
+        }
+        
+        t = t + max(abs(d) * 0.5, 0.01); // Smaller steps
+        
+        if (t > max_dist) {
+            break;
+        }
+    }
+    
+    return result;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
+    var x: f32;
+    var y: f32;
+    
+    // Generate fullscreen triangle
+    if (vertex_index == 0u) {
+        x = -1.0;
+        y = 1.0;
+    } else if (vertex_index == 1u || vertex_index == 3u) {
+        x = 3.0;
+        y = 1.0;
+    } else {
+        x = -1.0;
+        y = -3.0;
+    }
+    
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = frag_coord.xy / uniforms.resolution;
+    let ro = uniforms.camera_pos.xyz;
+    
+    let camera_mat = mat3x3<f32>(
+        uniforms.camera_mat_col0.xyz,
+        uniforms.camera_mat_col1.xyz,
+        uniforms.camera_mat_col2.xyz
+    );
+    
+    let aspect = uniforms.resolution.x / uniforms.resolution.y;
+    let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+    let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+    
+    // Perform raymarch
+    let result = raymarch_sdf(ro, rd);
+    
+    // Render with proper lighting
+    if (result.t > 0.0) {
+        let hit_pos = ro + rd * result.t;
+        let normal = get_normal(hit_pos);
+        
+        // Simple lighting
+        let light_dir = normalize(vec3<f32>(1.0, 2.0, 3.0));
+        let ndl = max(dot(normal, light_dir), 0.0);
+        let ambient = 0.3;
+        let diffuse = 0.7;
+        let light = ambient + diffuse * ndl;
+        
+        // Height-based coloring
+        let height = hit_pos.y / (f32(WORLD_SIZE) * VOXEL_SIZE);
+        let base_color = mix(
+            vec3<f32>(0.2, 0.5, 0.1), // Green grass
+            vec3<f32>(0.5, 0.4, 0.3), // Brown dirt
+            saturate(height)
+        );
+        
+        return vec4<f32>(base_color * light, 1.0);
+    }
+    
+    // DEBUG: Visualize ground plane (from index.html)
+    let debug_plane = true;
+    let debug_y = 0.25; // Just above Y=0
+    if (debug_plane && rd.y < 0.0) {
+        // Ray intersects debug plane
+        let t_plane = (debug_y - ro.y) / rd.y;
+        let max_world_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0;
+        if (t_plane > 0.0 && t_plane < max_world_dist) {
+            let hit_point = ro + rd * t_plane;
+            let world_size = f32(WORLD_SIZE) * VOXEL_SIZE;
+            
+            // Check if we're within world bounds
+            if (hit_point.x >= 0.0 && hit_point.x < world_size && 
+                hit_point.z >= 0.0 && hit_point.z < world_size) {
+                // Show checkerboard pattern
+                let checker = (i32(hit_point.x / VOXEL_SIZE) + i32(hit_point.z / VOXEL_SIZE)) % 2;
+                var color: vec3<f32>;
+                if (checker == 0) {
+                    color = vec3<f32>(0.3, 0.3, 0.3); // Dark gray
+                } else {
+                    color = vec3<f32>(0.7, 0.7, 0.7); // Light gray
+                }
+                
+                // Test SDF at this point
+                let sdf_value = sample_sdf(vec3<f32>(hit_point.x, 0.25, hit_point.z));
+                
+                // Color based on SDF value
+                if (sdf_value < -0.1) {
+                    color = vec3<f32>(1.0, 0.0, 0.0); // Red = inside solid
+                } else if (sdf_value < 0.01) {
+                    color = vec3<f32>(0.0, 1.0, 0.0); // Green = very close to surface
+                } else if (sdf_value < 0.5) {
+                    color = vec3<f32>(0.0, 0.0, 1.0); // Blue = near surface
+                }
+                
+                // Apply fog
+                let fog_dist = length(hit_point - ro);
+                let fog_factor = exp(-fog_dist * 0.01);
+                color = mix(vec3<f32>(0.7, 0.8, 0.9), color, fog_factor);
+                
+                return vec4<f32>(color, 1.0);
+            }
+        }
+    }
+    
+    // Sky color with better gradient
+    let sky_t = saturate(rd.y);
+    let sky_color = mix(
+        vec3<f32>(0.7, 0.8, 0.9), // Horizon color
+        vec3<f32>(0.3, 0.5, 0.8), // Sky blue
+        sky_t
+    );
+    
+    // Add sun
+    let sun_dir = normalize(vec3<f32>(0.5, 0.6, 0.7));
+    let sun_dot = max(dot(rd, sun_dir), 0.0);
+    let sun = pow(sun_dot, 256.0) * vec3<f32>(1.0, 0.9, 0.7);
+    
+    return vec4<f32>(sky_color + sun, 1.0);
+}

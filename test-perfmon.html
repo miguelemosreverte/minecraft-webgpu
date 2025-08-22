@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Performance Monitor Connection</title>
+</head>
+<body>
+    <h1>Testing Performance Monitor</h1>
+    <div id="status">Waiting...</div>
+    <button onclick="sendTestMetrics()">Send Test Metrics</button>
+    
+    <script>
+    function sendTestMetrics() {
+        const metrics = [{
+            commit: "test-commit",
+            timestamp: Date.now(),
+            fps: 18,
+            frameTime: 55.5,
+            breakdown: {
+                raymarch: 38.85,
+                texture: 8.325,
+                normal: 2.775,
+                shading: 5.55
+            },
+            iterations: 250,
+            chunkCount: 25
+        }];
+        
+        document.getElementById('status').textContent = 'Sending metrics to http://localhost:8080/metrics ...';
+        
+        fetch('http://localhost:8080/metrics', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(metrics)
+        })
+        .then(response => {
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            return response.text();
+        })
+        .then(data => {
+            document.getElementById('status').textContent = 'Success! Response: ' + data;
+        })
+        .catch(err => {
+            document.getElementById('status').textContent = 'Error: ' + err;
+            console.error('Metrics send failed:', err);
+        });
+    }
+    
+    // Auto-send on load
+    window.addEventListener('load', () => {
+        setTimeout(sendTestMetrics, 100);
+    });
+    </script>
+</body>
+</html>

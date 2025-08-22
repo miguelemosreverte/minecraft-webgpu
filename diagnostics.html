@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebGPU Diagnostics</title>
+    <style>
+        body { font-family: monospace; padding: 20px; }
+        .error { color: red; }
+        .warning { color: orange; }
+        .info { color: blue; }
+        #console { background: #f0f0f0; padding: 10px; max-height: 400px; overflow-y: auto; }
+        .log-entry { margin: 5px 0; padding: 5px; background: white; }
+    </style>
+</head>
+<body>
+    <h1>WebGPU Diagnostics</h1>
+    <button onclick="testWebGPU()">Test WebGPU</button>
+    <button onclick="clearConsole()">Clear</button>
+    
+    <h2>Console Output:</h2>
+    <div id="console"></div>
+    
+    <script>
+    const consoleDiv = document.getElementById('console');
+    
+    // Capture all console messages
+    const originalLog = console.log;
+    const originalWarn = console.warn;
+    const originalError = console.error;
+    
+    function addLog(type, args) {
+        const entry = document.createElement('div');
+        entry.className = `log-entry ${type}`;
+        entry.textContent = `[${type.toUpperCase()}] ${Array.from(args).join(' ')}`;
+        consoleDiv.appendChild(entry);
+        consoleDiv.scrollTop = consoleDiv.scrollHeight;
+    }
+    
+    console.log = function() {
+        originalLog.apply(console, arguments);
+        addLog('info', arguments);
+    };
+    
+    console.warn = function() {
+        originalWarn.apply(console, arguments);
+        addLog('warning', arguments);
+    };
+    
+    console.error = function() {
+        originalError.apply(console, arguments);
+        addLog('error', arguments);
+    };
+    
+    function clearConsole() {
+        consoleDiv.innerHTML = '';
+    }
+    
+    async function testWebGPU() {
+        console.log('Starting WebGPU test...');
+        
+        if (!navigator.gpu) {
+            console.error('WebGPU not supported!');
+            return;
+        }
+        
+        try {
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) {
+                console.error('No GPU adapter found');
+                return;
+            }
+            console.log('GPU adapter found');
+            
+            const device = await adapter.requestDevice();
+            console.log('GPU device created');
+            
+            // Test atomic operations support
+            const testShader = `
+                @group(0) @binding(0) var<storage, read_write> data: array<atomic<u32>, 4>;
+                
+                @compute @workgroup_size(1)
+                fn main() {
+                    atomicAdd(&data[0], 1u);
+                }
+            `;
+            
+            try {
+                const shaderModule = device.createShaderModule({
+                    code: testShader
+                });
+                console.log('Atomic operations supported in compute shaders');
+            } catch (e) {
+                console.warn('Atomic operations may not be fully supported:', e.message);
+            }
+            
+            // Test fragment shader with atomics
+            const fragmentTest = `
+                @group(0) @binding(0) var<storage, read_write> debugStats: array<atomic<u32>, 16>;
+                
+                @fragment
+                fn main() -> @location(0) vec4<f32> {
+                    atomicAdd(&debugStats[0], 1u);
+                    return vec4<f32>(1.0);
+                }
+            `;
+            
+            try {
+                const fragModule = device.createShaderModule({
+                    code: fragmentTest
+                });
+                console.log('Atomic operations supported in fragment shaders');
+            } catch (e) {
+                console.warn('Atomic operations NOT supported in fragment shaders:', e.message);
+            }
+            
+            console.log('WebGPU test complete');
+            
+        } catch (error) {
+            console.error('WebGPU error:', error);
+        }
+    }
+    
+    // Auto-test on load
+    window.addEventListener('load', () => {
+        setTimeout(testWebGPU, 100);
+    });
+    </script>
+</body>
+</html>

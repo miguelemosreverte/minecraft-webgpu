@@ -25,14 +25,24 @@ type Config struct {
 	AutoOpen   bool
 }
 
+type ConsoleError struct {
+	Type      string `json:"type"`
+	Message   string `json:"message"`
+	Timestamp int64  `json:"timestamp"`
+}
+
 type MetricsPayload struct {
-	Commit     string             `json:"commit"`
-	Timestamp  int64              `json:"timestamp"`
-	FPS        float32            `json:"fps"`
-	FrameTime  float32            `json:"frameTime"`
-	Breakdown  map[string]float32 `json:"breakdown"`
-	Iterations int                `json:"iterations"`
-	ChunkCount int                `json:"chunkCount"`
+	Commit            string             `json:"commit"`
+	Timestamp         int64              `json:"timestamp"`
+	FPS               float32            `json:"fps"`
+	FrameTime         float32            `json:"frameTime"`
+	Breakdown         map[string]float32 `json:"breakdown"`
+	RaymarchBreakdown map[string]float32 `json:"raymarchBreakdown"`
+	Iterations        int                `json:"iterations"`
+	SdfSamples        int                `json:"sdfSamples"`
+	NormalCalcs       int                `json:"normalCalculations"`
+	ChunkCount        int                `json:"chunkCount"`
+	Errors            []ConsoleError     `json:"errors"`
 }
 
 type Server struct {
@@ -110,7 +120,7 @@ func (s *Server) initDB() error {
 	schema := `
 	CREATE TABLE IF NOT EXISTS runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		commit TEXT,
+		commit_hash TEXT,
 		branch TEXT,
 		started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 	);
@@ -126,12 +136,30 @@ func (s *Server) initDB() error {
 		normal_ms REAL,
 		shading_ms REAL,
 		iterations INTEGER,
+		sdf_samples INTEGER,
+		normal_calcs INTEGER,
 		chunk_count INTEGER,
+		-- Raymarch breakdown
+		rm_sdf_sampling REAL,
+		rm_hit_detection REAL,
+		rm_normal_calc REAL,
+		rm_step_size_calc REAL,
+		rm_ray_advancement REAL,
 		FOREIGN KEY(run_id) REFERENCES runs(id)
 	);
 	
-	CREATE INDEX IF NOT EXISTS idx_commit ON runs(commit);
+	CREATE TABLE IF NOT EXISTS console_errors (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		run_id INTEGER,
+		error_type TEXT,
+		message TEXT,
+		timestamp INTEGER,
+		FOREIGN KEY(run_id) REFERENCES runs(id)
+	);
+	
+	CREATE INDEX IF NOT EXISTS idx_commit ON runs(commit_hash);
 	CREATE INDEX IF NOT EXISTS idx_run_timestamp ON frame_metrics(run_id, timestamp);
+	CREATE INDEX IF NOT EXISTS idx_errors ON console_errors(run_id, timestamp);
 	`
 	
 	_, err = s.db.Exec(schema)
@@ -173,10 +201,17 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	
+	// Check for empty metrics
+	if len(metrics) == 0 {
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, "OK (no metrics)")
+		return
+	}
+	
 	// Create run if needed
 	if s.runID == 0 {
 		branch := getCurrentBranch()
-		result, err := s.db.Exec("INSERT INTO runs (commit, branch) VALUES (?, ?)", 
+		result, err := s.db.Exec("INSERT INTO runs (commit_hash, branch) VALUES (?, ?)", 
 			metrics[0].Commit, branch)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -196,8 +231,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	
 	stmt, err := tx.Prepare(`
 		INSERT INTO frame_metrics 
-		(run_id, timestamp, fps, frame_time, raymarch_ms, texture_ms, normal_ms, shading_ms, iterations, chunk_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(run_id, timestamp, fps, frame_time, raymarch_ms, texture_ms, normal_ms, shading_ms, 
+		 iterations, sdf_samples, normal_calcs, chunk_count,
+		 rm_sdf_sampling, rm_hit_detection, rm_normal_calc, rm_step_size_calc, rm_ray_advancement)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -206,14 +243,40 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	defer stmt.Close()
 	
 	for _, m := range metrics {
+		// Get raymarch breakdown values with defaults
+		var rmSdf, rmHit, rmNormal, rmStep, rmRay float32
+		if m.RaymarchBreakdown != nil {
+			rmSdf = m.RaymarchBreakdown["sdfSampling"]
+			rmHit = m.RaymarchBreakdown["hitDetection"]
+			rmNormal = m.RaymarchBreakdown["normalCalc"]
+			rmStep = m.RaymarchBreakdown["stepSizeCalc"]
+			rmRay = m.RaymarchBreakdown["rayAdvancement"]
+		}
+		
 		_, err = stmt.Exec(
 			s.runID, m.Timestamp, m.FPS, m.FrameTime,
 			m.Breakdown["raymarch"], m.Breakdown["texture"], 
 			m.Breakdown["normal"], m.Breakdown["shading"],
-			m.Iterations, m.ChunkCount,
+			m.Iterations, m.SdfSamples, m.NormalCalcs, m.ChunkCount,
+			rmSdf, rmHit, rmNormal, rmStep, rmRay,
 		)
 		if err != nil {
 			log.Printf("Error inserting metric: %v", err)
+		}
+		
+		// Insert any console errors
+		if len(m.Errors) > 0 {
+			for _, e := range m.Errors {
+				_, err = tx.Exec(
+					"INSERT INTO console_errors (run_id, error_type, message, timestamp) VALUES (?, ?, ?, ?)",
+					s.runID, e.Type, e.Message, e.Timestamp,
+				)
+				if err != nil {
+					log.Printf("Error inserting console error: %v", err)
+				} else {
+					log.Printf("Console %s logged: %s", e.Type, e.Message)
+				}
+			}
 		}
 	}
 	
@@ -243,7 +306,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) hasStatsForCommit(commit string) bool {
 	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM runs WHERE commit = ?", commit).Scan(&count)
+	err := s.db.QueryRow("SELECT COUNT(*) FROM runs WHERE commit_hash = ?", commit).Scan(&count)
 	return err == nil && count > 0
 }
 
@@ -268,18 +331,27 @@ func (s *Server) generateReport() {
 			AVG(normal_ms) as avg_normal,
 			AVG(shading_ms) as avg_shading,
 			AVG(iterations) as avg_iterations,
-			AVG(chunk_count) as avg_chunks
+			AVG(sdf_samples) as avg_sdf_samples,
+			AVG(normal_calcs) as avg_normal_calcs,
+			AVG(chunk_count) as avg_chunks,
+			AVG(rm_sdf_sampling) as avg_rm_sdf,
+			AVG(rm_hit_detection) as avg_rm_hit,
+			AVG(rm_normal_calc) as avg_rm_normal,
+			AVG(rm_step_size_calc) as avg_rm_step,
+			AVG(rm_ray_advancement) as avg_rm_ray
 		FROM frame_metrics
-		WHERE run_id IN (SELECT id FROM runs WHERE commit = ?)
+		WHERE run_id IN (SELECT id FROM runs WHERE commit_hash = ?)
 	`
 	
 	var avgFPS, minFPS, maxFPS, avgFrame, avgRaymarch, avgTexture, avgNormal, avgShading float64
-	var avgIterations, avgChunks float64
+	var avgIterations, avgSdfSamples, avgNormalCalcs, avgChunks float64
+	var avgRmSdf, avgRmHit, avgRmNormal, avgRmStep, avgRmRay float64
 	
 	err := s.db.QueryRow(query, s.config.Commit).Scan(
 		&avgFPS, &minFPS, &maxFPS, &avgFrame,
 		&avgRaymarch, &avgTexture, &avgNormal, &avgShading,
-		&avgIterations, &avgChunks,
+		&avgIterations, &avgSdfSamples, &avgNormalCalcs, &avgChunks,
+		&avgRmSdf, &avgRmHit, &avgRmNormal, &avgRmStep, &avgRmRay,
 	)
 	
 	if err != nil {
@@ -301,7 +373,21 @@ func (s *Server) generateReport() {
 	report += fmt.Sprintf("| Normal    | %.2f | %.1f%% |\n", avgNormal, avgNormal/total*100)
 	report += fmt.Sprintf("| Shading   | %.2f | %.1f%% |\n", avgShading, avgShading/total*100)
 	report += fmt.Sprintf("\n")
+	report += fmt.Sprintf("## Raymarch Operation Breakdown\n\n")
+	totalRm := avgRmSdf + avgRmHit + avgRmNormal + avgRmStep + avgRmRay
+	if totalRm > 0 {
+		report += fmt.Sprintf("| Raymarch Operation | Time (ms) | Percentage of Raymarch |\n")
+		report += fmt.Sprintf("|-------------------|-----------|------------------------|\n")
+		report += fmt.Sprintf("| SDF Sampling      | %.2f | %.1f%% |\n", avgRmSdf, avgRmSdf/totalRm*100)
+		report += fmt.Sprintf("| Hit Detection     | %.2f | %.1f%% |\n", avgRmHit, avgRmHit/totalRm*100)
+		report += fmt.Sprintf("| Normal Calc       | %.2f | %.1f%% |\n", avgRmNormal, avgRmNormal/totalRm*100)
+		report += fmt.Sprintf("| Step Size Calc    | %.2f | %.1f%% |\n", avgRmStep, avgRmStep/totalRm*100)
+		report += fmt.Sprintf("| Ray Advancement   | %.2f | %.1f%% |\n", avgRmRay, avgRmRay/totalRm*100)
+		report += fmt.Sprintf("\n")
+	}
 	report += fmt.Sprintf("**Average Raymarch Iterations**: %.0f\n", avgIterations)
+	report += fmt.Sprintf("**Average SDF Samples**: %.0f\n", avgSdfSamples)
+	report += fmt.Sprintf("**Average Normal Calculations**: %.0f\n", avgNormalCalcs)
 	
 	// Write to file
 	err = os.WriteFile(outputFile, []byte(report), 0644)
