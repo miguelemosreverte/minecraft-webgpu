@@ -36,38 +36,40 @@ const SDF_RESOLUTION: i32 = 256;
 
 // SDF sampling with trilinear interpolation
 fn sample_sdf(pos: vec3<f32>) -> f32 {
-    let sdf_scale = vec3<f32>(f32(SDF_RESOLUTION)) / (vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE);
-    let sdf_pos = pos * sdf_scale;
+    // Normalize position to texture coordinates [0, 1]
+    let world_size = vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE;
+    let normalized_pos = pos / world_size;
     
-    let p000 = vec3<i32>(floor(sdf_pos));
-    let p111 = p000 + vec3<i32>(1);
-    
-    // Bounds check
-    if (any(p000 < vec3<i32>(0)) || any(p111 >= vec3<i32>(SDF_RESOLUTION))) {
+    // Check bounds
+    if (any(normalized_pos < vec3<f32>(0.0)) || any(normalized_pos > vec3<f32>(1.0))) {
         return 100.0;
     }
     
-    let f = fract(sdf_pos);
+    // Convert to texture coordinates
+    let tex_coords = normalized_pos * vec3<f32>(f32(SDF_RESOLUTION - 1));
+    let coord0 = vec3<i32>(floor(tex_coords));
+    let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(SDF_RESOLUTION - 1));
+    let frac = fract(tex_coords);
     
     // Sample 8 corners for trilinear interpolation
-    let v000 = textureLoad(sdf_data, p000, 0).r;
-    let v001 = textureLoad(sdf_data, vec3<i32>(p000.x, p000.y, p111.z), 0).r;
-    let v010 = textureLoad(sdf_data, vec3<i32>(p000.x, p111.y, p000.z), 0).r;
-    let v011 = textureLoad(sdf_data, vec3<i32>(p000.x, p111.y, p111.z), 0).r;
-    let v100 = textureLoad(sdf_data, vec3<i32>(p111.x, p000.y, p000.z), 0).r;
-    let v101 = textureLoad(sdf_data, vec3<i32>(p111.x, p000.y, p111.z), 0).r;
-    let v110 = textureLoad(sdf_data, vec3<i32>(p111.x, p111.y, p111.z), 0).r;
-    let v111 = textureLoad(sdf_data, p111, 0).r;
+    let v000 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord0.z), 0).r;
+    let v001 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord1.z), 0).r;
+    let v010 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord0.z), 0).r;
+    let v011 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord1.z), 0).r;
+    let v100 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord0.z), 0).r;
+    let v101 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord1.z), 0).r;
+    let v110 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord0.z), 0).r;
+    let v111 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord1.z), 0).r;
     
     // Trilinear interpolation
-    let v00 = mix(v000, v100, f.x);
-    let v01 = mix(v001, v101, f.x);
-    let v10 = mix(v010, v110, f.x);
-    let v11 = mix(v011, v111, f.x);
-    let v0 = mix(v00, v10, f.y);
-    let v1 = mix(v01, v11, f.y);
+    let v00 = mix(v000, v100, frac.x);
+    let v01 = mix(v001, v101, frac.x);
+    let v10 = mix(v010, v110, frac.x);
+    let v11 = mix(v011, v111, frac.x);
+    let v0 = mix(v00, v10, frac.y);
+    let v1 = mix(v01, v11, frac.y);
     
-    return mix(v0, v1, f.z);
+    return mix(v0, v1, frac.z);
 }
 
 fn get_normal(p: vec3<f32>) -> vec3<f32> {
@@ -95,9 +97,9 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
     result.sdf_samples = 0u;
     result.normal_calcs = 0u;
     
-    var t = 0.01;
-    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0; // Reduced max distance
-    let max_iterations = 128u; // Reduced iterations for debugging
+    var t = 0.1;
+    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0;
+    let max_iterations = 512u;
     
     for (var i = 0u; i < max_iterations; i++) {
         result.iterations++;
@@ -106,13 +108,24 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
         let d = sample_sdf(p);
         result.sdf_samples++;
         
-        let threshold = 0.01; // Larger threshold for debugging
+        // Adaptive threshold based on distance
+        let threshold = 0.0001 + t * 0.00001;
         if (abs(d) < threshold) {
             result.t = t;
             return result;
         }
         
-        t = t + max(abs(d) * 0.5, 0.01); // Smaller steps
+        // Adaptive step size
+        var step_mult = 0.95;
+        if (t > max_dist * 0.5) {
+            step_mult = 1.5;
+        } else if (d < 0.5) {
+            step_mult = 0.7;
+        } else if (d < 0.1) {
+            step_mult = 0.5;
+        }
+        
+        t = t + max(abs(d) * step_mult, 0.0001);
         
         if (t > max_dist) {
             break;
@@ -184,7 +197,7 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     }
     
     // DEBUG: Visualize ground plane (from index.html)
-    let debug_plane = true;
+    let debug_plane = false; // Disable debug plane for now
     let debug_y = 0.25; // Just above Y=0
     if (debug_plane && rd.y < 0.0) {
         // Ray intersects debug plane

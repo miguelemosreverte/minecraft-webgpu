@@ -369,56 +369,50 @@ impl State {
     
     fn initialize_sdf_data(_device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
         const SIZE: usize = 256;
-        let mut data = vec![100.0f32; SIZE * SIZE * SIZE]; // Start with empty space
+        const VOXEL_SIZE: f32 = 1.0;
         
-        // Generate terrain with hills like the web version
+        // Use voxel-aligned SDF for blocky Minecraft-like terrain
+        let mut data = vec![100.0f32; SIZE * SIZE * SIZE];
+        
+        log::info!("Generating voxel-based SDF terrain...");
+        
         for z in 0..SIZE {
-            for x in 0..SIZE {
-                // Create hills using sine waves
-                let world_x = x as f32;
-                let world_z = z as f32;
-                
-                let height = Self::get_terrain_height(world_x, world_z);
-                
-                for y in 0..SIZE {
+            for y in 0..SIZE {
+                for x in 0..SIZE {
                     let idx = x + y * SIZE + z * SIZE * SIZE;
-                    let y_pos = y as f32;
+                    let world_x = x as f32;
+                    let world_y = y as f32;
+                    let world_z = z as f32;
                     
-                    // Calculate SDF value - negative inside terrain, positive above
-                    let dist_to_surface = y_pos - height;
+                    // Get terrain height at this x,z position
+                    let height = Self::get_terrain_height(world_x, world_z);
                     
-                    // Store the distance
-                    data[idx] = dist_to_surface;
+                    // Create voxel-aligned SDF
+                    // We want blocky terrain, so we quantize to voxel boundaries
+                    let voxel_height = height.floor();
                     
-                    // Add some smoothing for better SDF
-                    if dist_to_surface.abs() < 2.0 {
-                        data[idx] = dist_to_surface * 0.5; // Smooth near surface
+                    if world_y < voxel_height {
+                        // Inside terrain - calculate distance to top surface
+                        // For voxels, we want the distance to the nearest voxel face
+                        let dist_to_top = world_y - voxel_height;
+                        let dist_to_bottom = world_y - (world_y.floor());
+                        let dist_to_sides = 0.5; // Distance to voxel sides
+                        
+                        // Use the minimum distance to any voxel face
+                        data[idx] = dist_to_top.max(dist_to_bottom).max(-dist_to_sides);
+                    } else if world_y < voxel_height + 1.0 {
+                        // At the surface voxel
+                        let local_y = world_y - voxel_height;
+                        data[idx] = local_y - 0.5; // Distance from voxel center
+                    } else {
+                        // Above terrain
+                        data[idx] = world_y - voxel_height - 0.5;
                     }
-                }
-            }
-        }
-        
-        // Add some interesting features - floating islands
-        for i in 0..3 {
-            let cx = 50.0 + (i as f32) * 70.0;
-            let cy = 80.0 + (i as f32) * 10.0;
-            let cz = 128.0 + (i as f32) * 30.0;
-            let radius = 15.0 + (i as f32) * 5.0;
-            
-            for z in 0..SIZE {
-                for y in 0..SIZE {
-                    for x in 0..SIZE {
-                        let idx = x + y * SIZE + z * SIZE * SIZE;
-                        let pos = Vector3::new(x as f32, y as f32, z as f32);
-                        let center = Vector3::new(cx, cy, cz);
-                        
-                        // Sphere SDF for floating island
-                        let sphere_dist = (pos - center).magnitude() - radius;
-                        
-                        // Combine with existing terrain using smooth min
-                        let k = 4.0; // Smoothness factor
-                        let h = (0.5 + 0.5 * (sphere_dist - data[idx]) / k).max(0.0).min(1.0);
-                        data[idx] = h.mul_add(-(sphere_dist - data[idx]), data[idx]) - k * h * (1.0 - h);
+                    
+                    // Make the SDF more voxel-like by quantizing
+                    if data[idx].abs() < 0.5 {
+                        // Near a voxel boundary
+                        data[idx] = data[idx].signum() * 0.1; // Small distance to create sharp edges
                     }
                 }
             }
