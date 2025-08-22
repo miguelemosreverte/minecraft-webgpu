@@ -2239,10 +2239,58 @@
                 });
             }
             
+            // Performance monitoring setup
+            const urlParams = new URLSearchParams(window.location.search);
+            const perfMonEnabled = urlParams.get('perfmon') === 'true';
+            let metricsBuffer = [];
+            let lastMetricsSend = Date.now();
+            const gitCommit = urlParams.get('commit') || 'unknown';
+            
+            function collectMetrics(frameTime) {
+                if (!perfMonEnabled) return;
+                
+                const metrics = {
+                    commit: gitCommit,
+                    timestamp: Date.now(),
+                    fps: 1000 / frameTime,
+                    frameTime: frameTime,
+                    breakdown: {
+                        // These will be estimated for now
+                        // Real GPU timestamps would go here
+                        raymarch: frameTime * 0.7,  // Estimate 70% on raymarch
+                        texture: frameTime * 0.15,   // 15% on texture ops
+                        normal: frameTime * 0.05,    // 5% on normal calc
+                        shading: frameTime * 0.10    // 10% on shading
+                    },
+                    iterations: 200, // Average raymarch iterations estimate
+                    chunkCount: chunkGridSize * chunkGridSize
+                };
+                
+                metricsBuffer.push(metrics);
+                
+                // Send metrics every second
+                if (Date.now() - lastMetricsSend > 1000 && metricsBuffer.length > 0) {
+                    fetch('http://localhost:8080/metrics', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(metricsBuffer)
+                    }).catch(err => console.log('Metrics send failed:', err));
+                    
+                    metricsBuffer = [];
+                    lastMetricsSend = Date.now();
+                }
+            }
+            
             let lastFrameTime = 0;
             function render(time) {
                 const deltaTime = Math.min((time - lastFrameTime) / 1000, 0.1);
+                const frameTime = time - lastFrameTime;
                 lastFrameTime = time;
+
+                // Collect performance metrics
+                if (frameTime > 0) {
+                    collectMetrics(frameTime);
+                }
 
                 updateFPS();
                 updateCamera(deltaTime);
