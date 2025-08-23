@@ -20,6 +20,16 @@ ORIGINAL_COMMIT=$(git rev-parse HEAD)
 ORIGINAL_COMMIT_SHORT=$(git rev-parse --short HEAD)
 
 echo "📌 Current commit: $ORIGINAL_COMMIT_SHORT"
+
+# Commit any uncommitted changes
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "📝 Committing current changes..."
+    git add -A
+    TIMESTAMP=$(date +"%Y%m%d-%H%M%S")
+    git commit -m "wip: benchmark data $TIMESTAMP"
+    echo "✅ Changes committed"
+fi
+
 echo ""
 
 # Get list of recent commits

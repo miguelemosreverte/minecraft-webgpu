@@ -24,11 +24,11 @@
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
             <div class="bg-gray-800 p-4 rounded-lg">
                 <h3 class="text-sm text-gray-400 mb-1">Avg FPS</h3>
-                <p class="text-2xl font-bold">112.0</p>
+                <p class="text-2xl font-bold">97.5</p>
             </div>
             <div class="bg-gray-800 p-4 rounded-lg">
                 <h3 class="text-sm text-gray-400 mb-1">Best FPS</h3>
-                <p class="text-2xl font-bold">112.2</p>
+                <p class="text-2xl font-bold">115.8</p>
             </div>
             <div class="bg-gray-800 p-4 rounded-lg">
                 <h3 class="text-sm text-gray-400 mb-1">Unique Scenarios</h3>
@@ -59,18 +59,18 @@
                 <div class="p-4">
                     <div class="flex justify-between items-start mb-2">
                         <h3 class="font-semibold text-lg">chunk-far</h3>
-                        
+                        <span class="text-xs bg-blue-600 px-2 py-1 rounded">2 runs</span>
                     </div>
                     <div class="text-sm text-gray-400 mb-2">LOD: far</div>
                     <div class="flex justify-between items-center">
-                        <span class="text-2xl font-bold">112.2</span>
+                        <span class="text-2xl font-bold">87.4</span>
                         <span class="text-sm text-gray-500">avg FPS</span>
                     </div>
                     <div class="text-xs text-gray-500 mt-2">
-                        Frame time: 8.92ms
+                        Frame time: 12.44ms
                     </div>
                     <div class="text-xs text-gray-400 mt-1">
-                        Range: 21.3 - 120.0 FPS
+                        Range: 1.0 - 120.0 FPS
                     </div>
                 </div>
             </a>
@@ -82,18 +82,18 @@
                 <div class="p-4">
                     <div class="flex justify-between items-start mb-2">
                         <h3 class="font-semibold text-lg">chunk-near</h3>
-                        
+                        <span class="text-xs bg-blue-600 px-2 py-1 rounded">2 runs</span>
                     </div>
                     <div class="text-sm text-gray-400 mb-2">LOD: near</div>
                     <div class="flex justify-between items-center">
-                        <span class="text-2xl font-bold">112.2</span>
+                        <span class="text-2xl font-bold">89.2</span>
                         <span class="text-sm text-gray-500">avg FPS</span>
                     </div>
                     <div class="text-xs text-gray-500 mt-2">
-                        Frame time: 8.92ms
+                        Frame time: 12.00ms
                     </div>
                     <div class="text-xs text-gray-400 mt-1">
-                        Range: 18.6 - 120.0 FPS
+                        Range: 1.0 - 120.0 FPS
                     </div>
                 </div>
             </a>
@@ -105,18 +105,18 @@
                 <div class="p-4">
                     <div class="flex justify-between items-start mb-2">
                         <h3 class="font-semibold text-lg">sdf</h3>
-                        
+                        <span class="text-xs bg-blue-600 px-2 py-1 rounded">2 runs</span>
                     </div>
                     <div class="text-sm text-gray-400 mb-2">LOD: default</div>
                     <div class="flex justify-between items-center">
-                        <span class="text-2xl font-bold">111.6</span>
+                        <span class="text-2xl font-bold">115.8</span>
                         <span class="text-sm text-gray-500">avg FPS</span>
                     </div>
                     <div class="text-xs text-gray-500 mt-2">
-                        Frame time: 8.96ms
+                        Frame time: 6.34ms
                     </div>
                     <div class="text-xs text-gray-400 mt-1">
-                        Range: 21.2 - 120.0 FPS
+                        Range: 0.8 - 120.0 FPS
                     </div>
                 </div>
             </a>
@@ -136,7 +136,7 @@
     
     <script>
         // Parse scenarios data
-        const scenarios = [{"avgFPS":112.16497802734375,"avgTimeSeries":[34.83218,120,120,109.15292,107.359024,113.01298,108.271,120,109.09537,120,113.37708,118.98032,118.351944,117.12633,108.43194,120,105.24192,110.90778,114.80288,120,111.017044,120,109.24087],"frameTime":8.915438652038574,"lod":"far","maxFPS":120,"minFPS":21.328937530517578,"runCount":1,"scenario":"chunk-far"},{"avgFPS":112.16632080078125,"avgTimeSeries":[30.43484,120,115.27544,118.32569,98.08048,116.884445,120,117.28887,120,120,120,113.80503,106.12988,120,107.3763,120,120,120,106.36507,120,98.78048,117.82784,113.91143],"frameTime":8.915331840515137,"lod":"near","maxFPS":120,"minFPS":18.611923217773438,"runCount":1,"scenario":"chunk-near"},{"avgFPS":111.5842056274414,"avgTimeSeries":[35.418606,99.14037,120,120,95.01903,120,109.52502,120,120,114.769936,104.94694,117.29862,120,117.13087,111.75004,120,114.77927,108.19388,114.40175,111.83805,113.55304,119.03641,111.48118],"frameTime":8.961841583251953,"lod":"default","maxFPS":120,"minFPS":21.171192169189453,"runCount":1,"scenario":"sdf"}];
+        const scenarios = [{"avgFPS":87.38557434082031,"avgTimeSeries":[35.9798715,120,120,111.3717825,113.679512,110.65763,114.13550000000001,114.519435,114.547685,120,116.68854,119.49016,119.175972,109.552358,114.083965,120,105.24192,110.90778,114.80288,120,111.017044,120,109.24087],"frameTime":12.444152355194092,"lod":"far","maxFPS":120,"minFPS":0.9928385019302368,"runCount":2,"scenario":"chunk-far"},{"avgFPS":89.21988677978516,"avgTimeSeries":[33.30518,120,117.63772,112.39114000000001,109.04024,108.68359000000001,120,112.79874699999999,119.33133699999999,112.07790750000001,120,110.021957,113.06494,118.10349500000001,106.544135,120,114.79728,120,106.36507,120,98.78048,117.82784,113.91143],"frameTime":12.002164840698242,"lod":"near","maxFPS":120,"minFPS":0.992767333984375,"runCount":2,"scenario":"chunk-near"},{"avgFPS":115.7921028137207,"avgTimeSeries":[33.5688295,109.57018500000001,120,120,107.509515,120,114.76250999999999,120,120,117.384968,112.47346999999999,118.64931,120,118.56543500000001,115.87502,120,117.389635,114.09693999999999,117.200875,115.919025,116.77652,119.518205,115.74059,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120],"frameTime":6.336876392364502,"lod":"default","maxFPS":120,"minFPS":0.8285810947418213,"runCount":2,"scenario":"sdf"}];
         
         console.log('Scenarios data:', scenarios);
         console.log('Number of scenarios:', scenarios.length);
