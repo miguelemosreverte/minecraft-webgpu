@@ -81,6 +81,14 @@ for COMMIT in $COMMITS; do
     
     echo ""
     echo "✅ Completed benchmarks for $COMMIT_SHORT"
+    
+    # Commit the benchmark results after each run
+    if ! git diff --quiet || ! git diff --cached --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+        echo "📝 Saving benchmark results..."
+        git add -A
+        git commit -m "wip: benchmark results for $COMMIT_SHORT"
+    fi
+    
     echo ""
 done
 
