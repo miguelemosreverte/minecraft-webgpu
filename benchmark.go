@@ -34,6 +34,18 @@ type CameraPos struct {
 	Z float64 `json:"z"`
 }
 
+type ScenarioGroup struct {
+	Scenario   string      `json:"scenario"`
+	LOD        string      `json:"lod"`
+	AvgFPS     float64     `json:"avgFPS"`
+	MinFPS     float64     `json:"minFPS"`
+	MaxFPS     float64     `json:"maxFPS"`
+	FrameTime  float64     `json:"frameTime"`
+	RunCount   int         `json:"runCount"`
+	Screenshot string      `json:"screenshot"`
+	Runs       []Benchmark `json:"runs"`
+}
+
 type CommitSummary struct {
 	Commit        string  `json:"commit"`
 	Timestamp     int64   `json:"timestamp"`
@@ -122,8 +134,55 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 	return benchmarks, nil
 }
 
+func groupByScenario(benchmarks []Benchmark) []ScenarioGroup {
+	groupMap := make(map[string]*ScenarioGroup)
+	
+	for _, b := range benchmarks {
+		key := fmt.Sprintf("%s-%s", b.Scenario, b.LOD)
+		
+		if _, exists := groupMap[key]; !exists {
+			groupMap[key] = &ScenarioGroup{
+				Scenario: b.Scenario,
+				LOD:      b.LOD,
+				MinFPS:   999999,
+				MaxFPS:   0,
+			}
+		}
+		
+		group := groupMap[key]
+		group.Runs = append(group.Runs, b)
+		group.RunCount++
+		
+		// Update aggregated stats
+		group.AvgFPS = (group.AvgFPS*float64(group.RunCount-1) + b.AvgFPS) / float64(group.RunCount)
+		group.FrameTime = (group.FrameTime*float64(group.RunCount-1) + b.FrameTime) / float64(group.RunCount)
+		
+		// Track overall min/max across all runs
+		if b.MinFPS < group.MinFPS {
+			group.MinFPS = b.MinFPS
+		}
+		if b.MaxFPS > group.MaxFPS {
+			group.MaxFPS = b.MaxFPS
+		}
+		
+		// Use first available screenshot
+		if group.Screenshot == "" && b.Screenshot != "" {
+			group.Screenshot = b.Screenshot
+		}
+	}
+	
+	// Convert to slice
+	var groups []ScenarioGroup
+	for _, g := range groupMap {
+		groups = append(groups, *g)
+	}
+	
+	return groups
+}
+
 func groupByCommit(benchmarks []Benchmark) []CommitSummary {
 	commitMap := make(map[string]*CommitSummary)
+	scenariosSeen := make(map[string]map[string]bool) // commit -> scenarios
 	
 	for _, b := range benchmarks {
 		if _, exists := commitMap[b.Commit]; !exists {
@@ -131,11 +190,20 @@ func groupByCommit(benchmarks []Benchmark) []CommitSummary {
 				Commit:    b.Commit,
 				Timestamp: b.Timestamp,
 			}
+			scenariosSeen[b.Commit] = make(map[string]bool)
 		}
 		
 		summary := commitMap[b.Commit]
-		summary.AvgFPS = (summary.AvgFPS*float64(summary.ScenarioCount) + b.AvgFPS) / float64(summary.ScenarioCount+1)
-		summary.ScenarioCount++
+		scenarioKey := fmt.Sprintf("%s-%s", b.Scenario, b.LOD)
+		
+		// Count unique scenarios
+		if !scenariosSeen[b.Commit][scenarioKey] {
+			scenariosSeen[b.Commit][scenarioKey] = true
+			summary.ScenarioCount++
+		}
+		
+		// Calculate average FPS across all runs
+		summary.AvgFPS = (summary.AvgFPS*float64(len(scenariosSeen[b.Commit])-1) + b.AvgFPS) / float64(len(scenariosSeen[b.Commit]))
 		
 		// Use first available screenshot
 		if summary.Screenshot == "" && b.Screenshot != "" {
@@ -209,7 +277,7 @@ func generateIndexHTML(commits []CommitSummary) string {
                         <span class="text-sm text-gray-500">avg FPS</span>
                     </div>
                     <div class="text-sm text-gray-400">
-                        %d scenarios
+                        %d unique scenarios
                     </div>
                     <div class="text-xs text-gray-500 mt-2">
                         %s
@@ -241,15 +309,18 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
 		return ""
 	}
 	
-	// Calculate stats
+	// Group scenarios
+	scenarios := groupByScenario(commitBenchmarks)
+	
+	// Calculate overall stats
 	var avgFPS, bestFPS float64
-	for _, b := range commitBenchmarks {
-		avgFPS += b.AvgFPS
-		if b.AvgFPS > bestFPS {
-			bestFPS = b.AvgFPS
+	for _, s := range scenarios {
+		avgFPS += s.AvgFPS
+		if s.AvgFPS > bestFPS {
+			bestFPS = s.AvgFPS
 		}
 	}
-	avgFPS /= float64(len(commitBenchmarks))
+	avgFPS /= float64(len(scenarios))
 	
 	shortCommit := commit
 	if len(shortCommit) > 7 {
@@ -285,7 +356,7 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
                 <p class="text-2xl font-bold">%.1f</p>
             </div>
             <div class="bg-gray-800 p-4 rounded-lg">
-                <h3 class="text-sm text-gray-400 mb-1">Scenarios</h3>
+                <h3 class="text-sm text-gray-400 mb-1">Unique Scenarios</h3>
                 <p class="text-2xl font-bold">%d</p>
             </div>
             <div class="bg-gray-800 p-4 rounded-lg">
@@ -294,44 +365,53 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
             </div>
         </div>
         
-        <h2 class="text-2xl font-semibold mb-4">Benchmark Scenarios</h2>
+        <h2 class="text-2xl font-semibold mb-4">Scenario Performance (Averaged)</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-`, shortCommit, commit, avgFPS, bestFPS, len(commitBenchmarks), timestamp)
+`, shortCommit, commit, avgFPS, bestFPS, len(scenarios), timestamp)
 	
-	for _, b := range commitBenchmarks {
+	for i, s := range scenarios {
 		screenshotHTML := `<div class="w-full h-48 bg-gray-700 rounded-t-lg flex items-center justify-center">
                     <span class="text-gray-500">No screenshot</span>
                 </div>`
 		
-		if b.Screenshot != "" {
+		if s.Screenshot != "" {
 			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
                      alt="%s" 
-                     class="w-full h-48 object-cover rounded-t-lg">`, b.Screenshot, b.Scenario)
+                     class="w-full h-48 object-cover rounded-t-lg">`, s.Screenshot, s.Scenario)
+		}
+		
+		// Show run count indicator
+		runIndicator := ""
+		if s.RunCount > 1 {
+			runIndicator = fmt.Sprintf(`<span class="text-xs bg-blue-600 px-2 py-1 rounded">%d runs</span>`, s.RunCount)
 		}
 		
 		html += fmt.Sprintf(`
-            <div class="bg-gray-800 rounded-lg overflow-hidden">
+            <a href="scenario_%s_%d.html" class="block bg-gray-800 rounded-lg overflow-hidden hover:bg-gray-700 transition-colors">
                 %s
                 <div class="p-4">
-                    <h3 class="font-semibold text-lg mb-2">%s</h3>
+                    <div class="flex justify-between items-start mb-2">
+                        <h3 class="font-semibold text-lg">%s</h3>
+                        %s
+                    </div>
                     <div class="text-sm text-gray-400 mb-2">LOD: %s</div>
                     <div class="flex justify-between items-center">
                         <span class="text-2xl font-bold">%.1f</span>
-                        <span class="text-sm text-gray-500">FPS</span>
+                        <span class="text-sm text-gray-500">avg FPS</span>
                     </div>
                     <div class="text-xs text-gray-500 mt-2">
                         Frame time: %.2fms
                     </div>
-                    <div class="text-xs text-gray-500">
-                        Min: %.1f | Max: %.1f
+                    <div class="text-xs text-gray-400 mt-1">
+                        Range: %.1f - %.1f FPS
                     </div>
                 </div>
-            </div>
-`, screenshotHTML, b.Scenario, b.LOD, b.AvgFPS, b.FrameTime, b.MinFPS, b.MaxFPS)
+            </a>
+`, commit, i, screenshotHTML, s.Scenario, runIndicator, s.LOD, s.AvgFPS, s.FrameTime, s.MinFPS, s.MaxFPS)
 	}
 	
-	// Convert benchmarks to JSON for the chart
-	benchmarksJSON, _ := json.Marshal(commitBenchmarks)
+	// Convert scenarios to JSON for the chart
+	scenariosJSON, _ := json.Marshal(scenarios)
 	
 	html += fmt.Sprintf(`
         </div>
@@ -343,21 +423,248 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
     </div>
     
     <script>
-        const benchmarks = %s;
+        const scenarios = %s;
         
         const ctx = document.getElementById('fpsChart').getContext('2d');
+        
+        // Custom plugin for error bars
+        const errorBars = {
+            id: 'errorBars',
+            afterDatasetsDraw(chart) {
+                const ctx = chart.ctx;
+                chart.data.datasets.forEach((dataset, i) => {
+                    if (dataset.errorBars) {
+                        const meta = chart.getDatasetMeta(i);
+                        meta.data.forEach((bar, index) => {
+                            const errorBar = dataset.errorBars[index];
+                            if (errorBar) {
+                                const x = bar.x;
+                                const yMin = chart.scales.y.getPixelForValue(errorBar.min);
+                                const yMax = chart.scales.y.getPixelForValue(errorBar.max);
+                                
+                                ctx.save();
+                                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                                ctx.lineWidth = 2;
+                                
+                                // Draw vertical line
+                                ctx.beginPath();
+                                ctx.moveTo(x, yMin);
+                                ctx.lineTo(x, yMax);
+                                ctx.stroke();
+                                
+                                // Draw caps
+                                const capWidth = 6;
+                                ctx.beginPath();
+                                ctx.moveTo(x - capWidth, yMin);
+                                ctx.lineTo(x + capWidth, yMin);
+                                ctx.moveTo(x - capWidth, yMax);
+                                ctx.lineTo(x + capWidth, yMax);
+                                ctx.stroke();
+                                
+                                ctx.restore();
+                            }
+                        });
+                    }
+                });
+            }
+        };
+        
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: benchmarks.map(b => b.scenario + '-' + b.lod),
+                labels: scenarios.map(s => s.scenario + '-' + s.lod),
                 datasets: [{
                     label: 'Average FPS',
-                    data: benchmarks.map(b => b.avgFPS),
-                    backgroundColor: 'rgba(34, 197, 94, 0.8)'
+                    data: scenarios.map(s => s.avgFPS),
+                    backgroundColor: 'rgba(34, 197, 94, 0.8)',
+                    errorBars: scenarios.map(s => ({ min: s.minFPS, max: s.maxFPS }))
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        labels: { color: 'rgb(209, 213, 219)' }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: function(context) {
+                                const scenario = scenarios[context.dataIndex];
+                                return 'Range: ' + scenario.minFPS.toFixed(1) + ' - ' + scenario.maxFPS.toFixed(1) + ' FPS\n' +
+                                       'Runs: ' + scenario.runCount;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    },
+                    y: {
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' },
+                        beginAtZero: true
+                    }
+                }
+            },
+            plugins: [errorBars]
+        });
+    </script>
+</body>
+</html>`, string(scenariosJSON))
+	
+	return html
+}
+
+func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchmark) string {
+	// Filter benchmarks for this commit
+	var commitBenchmarks []Benchmark
+	for _, b := range benchmarks {
+		if b.Commit == commit {
+			commitBenchmarks = append(commitBenchmarks, b)
+		}
+	}
+	
+	// Group scenarios
+	scenarios := groupByScenario(commitBenchmarks)
+	
+	if scenarioIndex >= len(scenarios) {
+		return ""
+	}
+	
+	scenario := scenarios[scenarioIndex]
+	shortCommit := commit
+	if len(shortCommit) > 7 {
+		shortCommit = shortCommit[:7]
+	}
+	
+	html := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>%s - %s - Performance Details</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <div class="mb-8">
+            <a href="commit_%s.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
+            <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
+            <p class="text-xl text-gray-400">%s (LOD: %s) - Commit %s</p>
+        </div>
+        
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Avg FPS</h3>
+                <p class="text-2xl font-bold">%.1f</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Min FPS</h3>
+                <p class="text-2xl font-bold">%.1f</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Max FPS</h3>
+                <p class="text-2xl font-bold">%.1f</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Frame Time</h3>
+                <p class="text-2xl font-bold">%.2fms</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Total Runs</h3>
+                <p class="text-2xl font-bold">%d</p>
+            </div>
+        </div>
+        
+        <h2 class="text-2xl font-semibold mb-4">Individual Runs</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+`, scenario.Scenario, scenario.LOD, commit, scenario.Scenario, scenario.LOD, shortCommit, 
+   scenario.AvgFPS, scenario.MinFPS, scenario.MaxFPS, scenario.FrameTime, scenario.RunCount)
+	
+	// Display each individual run
+	for i, run := range scenario.Runs {
+		screenshotHTML := `<div class="w-full h-48 bg-gray-700 rounded-t-lg flex items-center justify-center">
+                    <span class="text-gray-500">No screenshot</span>
+                </div>`
+		
+		if run.Screenshot != "" {
+			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
+                     alt="Run %d" 
+                     class="w-full h-48 object-cover rounded-t-lg">`, run.Screenshot, i+1)
+		}
+		
+		runTime := time.Unix(run.Timestamp, 0).Format("15:04:05")
+		
+		html += fmt.Sprintf(`
+            <div class="bg-gray-800 rounded-lg overflow-hidden">
+                %s
+                <div class="p-4">
+                    <h3 class="font-semibold text-lg mb-2">Run #%d</h3>
+                    <div class="text-xs text-gray-400 mb-3">%s</div>
+                    <div class="space-y-2">
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Avg FPS:</span>
+                            <span class="font-mono">%.1f</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Min FPS:</span>
+                            <span class="font-mono">%.1f</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Max FPS:</span>
+                            <span class="font-mono">%.1f</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Frame Time:</span>
+                            <span class="font-mono">%.2fms</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+`, screenshotHTML, i+1, runTime, run.AvgFPS, run.MinFPS, run.MaxFPS, run.FrameTime)
+	}
+	
+	// Convert runs to JSON for the chart
+	runsJSON, _ := json.Marshal(scenario.Runs)
+	
+	html += fmt.Sprintf(`
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl font-semibold mb-4">Run-to-Run Performance</h2>
+            <canvas id="runChart"></canvas>
+        </div>
+    </div>
+    
+    <script>
+        const runs = %s;
+        
+        const ctx = document.getElementById('runChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: runs.map((r, i) => 'Run #' + (i + 1)),
+                datasets: [{
+                    label: 'Average FPS',
+                    data: runs.map(r => r.avgFPS),
+                    borderColor: 'rgb(34, 197, 94)',
+                    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                    tension: 0.1
                 }, {
                     label: 'Min FPS',
-                    data: benchmarks.map(b => b.minFPS),
-                    backgroundColor: 'rgba(239, 68, 68, 0.8)'
+                    data: runs.map(r => r.minFPS),
+                    borderColor: 'rgb(239, 68, 68)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    tension: 0.1
+                }, {
+                    label: 'Max FPS',
+                    data: runs.map(r => r.maxFPS),
+                    borderColor: 'rgb(59, 130, 246)',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    tension: 0.1
                 }]
             },
             options: {
@@ -381,7 +688,7 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
         });
     </script>
 </body>
-</html>`, string(benchmarksJSON))
+</html>`, string(runsJSON))
 	
 	return html
 }
@@ -412,7 +719,7 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 	}
 	fmt.Printf("Generated %s\n", indexPath)
 	
-	// Generate individual commit pages
+	// Generate individual commit pages and scenario detail pages
 	for _, commit := range commits {
 		commitHTML := generateCommitHTML(commit.Commit, benchmarks)
 		if commitHTML != "" {
@@ -425,6 +732,25 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 				shortCommit = shortCommit[:7]
 			}
 			fmt.Printf("Generated page for commit %s\n", shortCommit)
+			
+			// Generate scenario detail pages for this commit
+			var commitBenchmarks []Benchmark
+			for _, b := range benchmarks {
+				if b.Commit == commit.Commit {
+					commitBenchmarks = append(commitBenchmarks, b)
+				}
+			}
+			
+			scenarios := groupByScenario(commitBenchmarks)
+			for i := range scenarios {
+				scenarioHTML := generateScenarioHTML(commit.Commit, i, benchmarks)
+				if scenarioHTML != "" {
+					scenarioPath := filepath.Join(outputDir, fmt.Sprintf("scenario_%s_%d.html", commit.Commit, i))
+					if err := os.WriteFile(scenarioPath, []byte(scenarioHTML), 0644); err != nil {
+						return fmt.Errorf("failed to write scenario page: %v", err)
+					}
+				}
+			}
 		}
 	}
 	
