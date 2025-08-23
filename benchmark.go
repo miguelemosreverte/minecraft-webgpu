@@ -365,9 +365,18 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
             </div>
         </div>
         
+        <!-- Reproducibility Info -->
+        <div class="bg-gray-800 p-4 rounded-lg mb-6">
+            <h3 class="text-sm text-gray-400 mb-2">Reproduce this commit's benchmarks:</h3>
+            <div class="font-mono text-sm">
+                <span class="text-gray-500">$</span>
+                <code class="text-green-400">git checkout %s</code>
+            </div>
+        </div>
+        
         <h2 class="text-2xl font-semibold mb-4">Scenario Performance (Averaged)</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-`, shortCommit, commit, avgFPS, bestFPS, len(scenarios), timestamp)
+`, shortCommit, commit, avgFPS, bestFPS, len(scenarios), timestamp, commit)
 	
 	for i, s := range scenarios {
 		screenshotHTML := `<div class="w-full h-48 bg-gray-700 rounded-t-lg flex items-center justify-center">
@@ -539,6 +548,12 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
 		shortCommit = shortCommit[:7]
 	}
 	
+	// Build the exact command for reproducibility
+	lodParam := ""
+	if scenario.LOD != "" && scenario.LOD != "default" {
+		lodParam = fmt.Sprintf(" --lod %s", scenario.LOD)
+	}
+	
 	html := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -554,6 +569,21 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
             <a href="commit_%s.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
             <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
             <p class="text-xl text-gray-400">%s (LOD: %s) - Commit %s</p>
+        </div>
+        
+        <!-- Reproducibility Commands -->
+        <div class="bg-gray-800 p-4 rounded-lg mb-6">
+            <h3 class="text-sm text-gray-400 mb-2">Reproduce these results:</h3>
+            <div class="font-mono text-sm space-y-2">
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-green-400">git checkout %s</code>
+                </div>
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario %s%s --duration 3</code>
+                </div>
+            </div>
         </div>
         
         <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
@@ -581,7 +611,8 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
         
         <h2 class="text-2xl font-semibold mb-4">Individual Runs</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-`, scenario.Scenario, scenario.LOD, commit, scenario.Scenario, scenario.LOD, shortCommit, 
+`, scenario.Scenario, scenario.LOD, commit, scenario.Scenario, scenario.LOD, shortCommit,
+   commit, scenario.Scenario, lodParam,
    scenario.AvgFPS, scenario.MinFPS, scenario.MaxFPS, scenario.FrameTime, scenario.RunCount)
 	
 	// Display each individual run
