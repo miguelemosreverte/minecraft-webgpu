@@ -89,6 +89,7 @@ enum LODLevel {
 struct BenchmarkResult {
     scenario: String,
     commit_hash: String,
+    source_hash: String,
     timestamp: i64,
     avg_fps: f32,
     min_fps: f32,
@@ -1343,9 +1344,20 @@ impl State {
             .trim()
             .to_string();
         
+        // Get source code hash (hash of src/ and Cargo.toml)
+        let source_hash = Command::new("sh")
+            .args(&["-c", "git ls-tree -r HEAD -- src/ Cargo.toml | sort | git hash-object --stdin"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_else(|| "unknown".to_string())
+            .trim()
+            .to_string();
+        
         let result = BenchmarkResult {
             scenario: scenario_name.to_string(),
             commit_hash,
+            source_hash,
             timestamp: chrono::Utc::now().timestamp(),
             avg_fps,
             min_fps,
@@ -1418,10 +1430,10 @@ impl State {
         // Insert benchmark result
         let insert = r#"
             INSERT INTO benchmark_results (
-                scenario, commit_hash, timestamp, avg_fps, min_fps, max_fps,
+                scenario, commit_hash, source_hash, timestamp, avg_fps, min_fps, max_fps,
                 frame_time_ms, total_frames, camera_pos_x, camera_pos_y, camera_pos_z,
                 camera_yaw, camera_pitch, screenshot_path, screenshot_data, render_mode, lod_level, fps_time_series
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
         "#;
         
         if let Err(e) = conn.execute(
@@ -1429,6 +1441,7 @@ impl State {
             params![
                 result.scenario,
                 result.commit_hash,
+                result.source_hash,
                 result.timestamp,
                 result.avg_fps,
                 result.min_fps,
