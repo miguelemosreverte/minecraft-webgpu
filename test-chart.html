@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Chart Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 p-8">
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-2xl mb-4">Chart.js Test</h1>
+        
+        <div class="bg-gray-800 p-6 rounded-lg mb-6">
+            <h2 class="text-xl mb-4">Performance Comparison</h2>
+            <canvas id="testChart"></canvas>
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl mb-4">Time Series</h2>
+            <canvas id="timeChart"></canvas>
+        </div>
+    </div>
+    
+    <script>
+        // Test data matching your structure
+        const scenarios = [
+            {
+                "scenario": "chunk_near",
+                "lod": "near",
+                "avgFPS": 80.18,
+                "minFPS": 0.99,
+                "maxFPS": 3996.00,
+                "avgTimeSeries": [100, 110, 95, 105, 120, 115, 90, 100, 105, 110]
+            },
+            {
+                "scenario": "chunk_far",
+                "lod": "far",
+                "avgFPS": 76.78,
+                "minFPS": 1.0,
+                "maxFPS": 4627.8,
+                "avgTimeSeries": [90, 95, 85, 92, 88, 91, 87, 89, 90, 88]
+            },
+            {
+                "scenario": "sdf",
+                "lod": "default",
+                "avgFPS": 74.64,
+                "minFPS": 1.0,
+                "maxFPS": 4351.0,
+                "avgTimeSeries": [85, 87, 83, 86, 84, 85, 82, 84, 85, 83]
+            }
+        ];
+        
+        // Performance Chart
+        const ctx = document.getElementById('testChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: scenarios.map(s => s.scenario + '-' + s.lod),
+                datasets: [{
+                    label: 'Average FPS',
+                    data: scenarios.map(s => s.avgFPS),
+                    backgroundColor: 'rgba(34, 197, 94, 0.5)',
+                    borderColor: 'rgb(34, 197, 94)',
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        labels: { color: 'rgb(209, 213, 219)' }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    },
+                    x: {
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    }
+                }
+            }
+        });
+        
+        // Time Series Chart
+        const timeCtx = document.getElementById('timeChart').getContext('2d');
+        const datasets = scenarios.map((s, idx) => ({
+            label: s.scenario + '-' + s.lod,
+            data: s.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
+            borderColor: ['rgb(34, 197, 94)', 'rgb(59, 130, 246)', 'rgb(239, 68, 68)'][idx],
+            backgroundColor: 'transparent',
+            borderWidth: 2,
+            pointRadius: 0,
+            tension: 0.1
+        }));
+        
+        new Chart(timeCtx, {
+            type: 'line',
+            data: { datasets: datasets },
+            options: {
+                responsive: true,
+                scales: {
+                    x: {
+                        type: 'linear',
+                        title: {
+                            display: true,
+                            text: 'Time (s)',
+                            color: 'rgb(156, 163, 175)'
+                        },
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    },
+                    y: {
+                        title: {
+                            display: true,
+                            text: 'FPS',
+                            color: 'rgb(156, 163, 175)'
+                        },
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    }
+                }
+            }
+        });
+        
+        console.log('Charts initialized successfully');
+        console.log('Scenarios data:', scenarios);
+    </script>
+</body>
+</html>

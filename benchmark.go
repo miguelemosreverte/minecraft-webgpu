@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -129,6 +131,18 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 			continue
 		}
 		
+		// Cap FPS values at 120 (anomalies can spike to 4000+)
+		const maxReasonableFPS = 120.0
+		if b.AvgFPS > maxReasonableFPS {
+			b.AvgFPS = maxReasonableFPS
+		}
+		if b.MinFPS > maxReasonableFPS {
+			b.MinFPS = maxReasonableFPS
+		}
+		if b.MaxFPS > maxReasonableFPS {
+			b.MaxFPS = maxReasonableFPS
+		}
+		
 		if len(screenshotData) > 0 {
 			b.Screenshot = base64.StdEncoding.EncodeToString(screenshotData)
 		}
@@ -136,6 +150,12 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		// Parse time series JSON
 		if timeSeriesJSON != "" && timeSeriesJSON != "[]" {
 			json.Unmarshal([]byte(timeSeriesJSON), &b.TimeSeries)
+			// Cap time series values as well
+			for i := range b.TimeSeries {
+				if b.TimeSeries[i] > maxReasonableFPS {
+					b.TimeSeries[i] = maxReasonableFPS
+				}
+			}
 		}
 		
 		benchmarks = append(benchmarks, b)
@@ -213,11 +233,19 @@ func groupByScenario(benchmarks []Benchmark) []ScenarioGroup {
 		}
 	}
 	
-	// Convert to slice
+	// Convert to slice and sort for consistent ordering
 	var groups []ScenarioGroup
 	for _, g := range groupMap {
 		groups = append(groups, *g)
 	}
+	
+	// Sort by scenario name, then by LOD for consistent ordering
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Scenario != groups[j].Scenario {
+			return groups[i].Scenario < groups[j].Scenario
+		}
+		return groups[i].LOD < groups[j].LOD
+	})
 	
 	return groups
 }
@@ -476,8 +504,21 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
 `, commit, i, screenshotHTML, s.Scenario, runIndicator, s.LOD, s.AvgFPS, s.FrameTime, s.MinFPS, s.MaxFPS)
 	}
 	
-	// Convert scenarios to JSON for the chart
-	scenariosJSON, _ := json.Marshal(scenarios)
+	// Convert scenarios to JSON for the chart (exclude screenshots for performance)
+	chartScenarios := make([]map[string]interface{}, len(scenarios))
+	for i, s := range scenarios {
+		chartScenarios[i] = map[string]interface{}{
+			"scenario":      s.Scenario,
+			"lod":           s.LOD,
+			"avgFPS":        s.AvgFPS,
+			"minFPS":        s.MinFPS,
+			"maxFPS":        s.MaxFPS,
+			"frameTime":     s.FrameTime,
+			"runCount":      s.RunCount,
+			"avgTimeSeries": s.AvgTimeSeries,
+		}
+	}
+	scenariosJSON, _ := json.Marshal(chartScenarios)
 	
 	html += fmt.Sprintf(`
         </div>
@@ -494,117 +535,140 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
     </div>
     
     <script>
+        // Parse scenarios data
         const scenarios = %s;
         
-        const ctx = document.getElementById('fpsChart').getContext('2d');
+        console.log('Scenarios data:', scenarios);
+        console.log('Number of scenarios:', scenarios.length);
         
-        // Custom plugin for error bars
-        const errorBars = {
-            id: 'errorBars',
-            afterDatasetsDraw(chart) {
-                const ctx = chart.ctx;
-                chart.data.datasets.forEach((dataset, i) => {
-                    if (dataset.errorBars) {
-                        const meta = chart.getDatasetMeta(i);
+        // Performance Comparison Chart with Error Bars
+        const perfCanvas = document.getElementById('fpsChart');
+        if (perfCanvas) {
+            try {
+                // Custom plugin for error bars
+                const errorBarPlugin = {
+                    id: 'errorBars',
+                    afterDatasetsDraw(chart) {
+                        const ctx = chart.ctx;
+                        const meta = chart.getDatasetMeta(0);
+                        
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(156, 163, 175, 0.6)';
+                        ctx.lineWidth = 2;
+                        
                         meta.data.forEach((bar, index) => {
-                            const errorBar = dataset.errorBars[index];
-                            if (errorBar) {
-                                const x = bar.x;
-                                const yMin = chart.scales.y.getPixelForValue(errorBar.min);
-                                const yMax = chart.scales.y.getPixelForValue(errorBar.max);
-                                
-                                ctx.save();
-                                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-                                ctx.lineWidth = 2;
-                                
-                                // Draw vertical line
-                                ctx.beginPath();
-                                ctx.moveTo(x, yMin);
-                                ctx.lineTo(x, yMax);
-                                ctx.stroke();
-                                
-                                // Draw caps
-                                const capWidth = 6;
-                                ctx.beginPath();
-                                ctx.moveTo(x - capWidth, yMin);
-                                ctx.lineTo(x + capWidth, yMin);
-                                ctx.moveTo(x - capWidth, yMax);
-                                ctx.lineTo(x + capWidth, yMax);
-                                ctx.stroke();
-                                
-                                ctx.restore();
-                            }
+                            const scenario = scenarios[index];
+                            const x = bar.x;
+                            const yMin = chart.scales.y.getPixelForValue(scenario.minFPS);
+                            const yMax = chart.scales.y.getPixelForValue(scenario.maxFPS);
+                            
+                            // Draw vertical line
+                            ctx.beginPath();
+                            ctx.moveTo(x, yMin);
+                            ctx.lineTo(x, yMax);
+                            ctx.stroke();
+                            
+                            // Draw caps
+                            const capWidth = 10;
+                            ctx.beginPath();
+                            // Bottom cap
+                            ctx.moveTo(x - capWidth, yMin);
+                            ctx.lineTo(x + capWidth, yMin);
+                            // Top cap  
+                            ctx.moveTo(x - capWidth, yMax);
+                            ctx.lineTo(x + capWidth, yMax);
+                            ctx.stroke();
                         });
+                        
+                        ctx.restore();
                     }
-                });
-            }
-        };
-        
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: scenarios.map(s => s.scenario + '-' + s.lod),
-                datasets: [{
-                    label: 'Average FPS',
-                    data: scenarios.map(s => s.avgFPS),
-                    backgroundColor: 'rgba(34, 197, 94, 0.8)',
-                    errorBars: scenarios.map(s => ({ min: s.minFPS, max: s.maxFPS }))
-                }]
-            },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: {
-                        labels: { color: 'rgb(209, 213, 219)' }
+                };
+                
+                const perfChart = new Chart(perfCanvas, {
+                    type: 'bar',
+                    data: {
+                        labels: scenarios.map(s => s.scenario + '-' + s.lod),
+                        datasets: [{
+                            label: 'Average FPS',
+                            data: scenarios.map(s => s.avgFPS),
+                            backgroundColor: 'rgba(34, 197, 94, 0.7)',
+                            borderColor: 'rgb(34, 197, 94)',
+                            borderWidth: 2
+                        }]
                     },
-                    tooltip: {
-                        callbacks: {
-                            afterLabel: function(context) {
-                                const scenario = scenarios[context.dataIndex];
-                                return 'Range: ' + scenario.minFPS.toFixed(1) + ' - ' + scenario.maxFPS.toFixed(1) + ' FPS\n' +
-                                       'Runs: ' + scenario.runCount;
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            legend: {
+                                position: 'right',
+                                labels: { color: 'rgb(209, 213, 219)' }
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    afterLabel: function(context) {
+                                        const scenario = scenarios[context.dataIndex];
+                                        return 'Min: ' + scenario.minFPS.toFixed(1) + ' FPS\n' +
+                                               'Max: ' + scenario.maxFPS.toFixed(1) + ' FPS\n' +
+                                               'Frame Time: ' + scenario.frameTime.toFixed(2) + 'ms\n' +
+                                               'Runs: ' + scenario.runCount;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                ticks: { color: 'rgb(156, 163, 175)' },
+                                grid: { color: 'rgb(55, 65, 81)' }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                max: 130, // Slightly above our 120 FPS cap for padding
+                                ticks: { color: 'rgb(156, 163, 175)' },
+                                grid: { color: 'rgb(55, 65, 81)' },
+                                title: {
+                                    display: true,
+                                    text: 'FPS',
+                                    color: 'rgb(156, 163, 175)'
+                                }
                             }
                         }
-                    }
-                },
-                scales: {
-                    x: {
-                        ticks: { color: 'rgb(156, 163, 175)' },
-                        grid: { color: 'rgb(55, 65, 81)' }
                     },
-                    y: {
-                        ticks: { color: 'rgb(156, 163, 175)' },
-                        grid: { color: 'rgb(55, 65, 81)' },
-                        beginAtZero: true
-                    }
-                }
-            },
-            plugins: [errorBars]
-        });
+                    plugins: [errorBarPlugin]
+                });
+                console.log('Performance chart created successfully');
+            } catch (error) {
+                console.error('Error creating performance chart:', error);
+            }
+        } else {
+            console.error('Could not find fpsChart canvas element');
+        }
         
         // Averaged Time Series Chart
-        const avgTimeSeriesCtx = document.getElementById('avgTimeSeriesChart').getContext('2d');
-        
-        const avgTimeSeriesDatasets = scenarios
-            .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
-            .map((scenario, idx) => ({
-                label: scenario.scenario + '-' + scenario.lod,
-                data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
-                borderColor: [
-                    'rgb(34, 197, 94)',
-                    'rgb(59, 130, 246)',
-                    'rgb(239, 68, 68)',
-                    'rgb(251, 191, 36)',
-                    'rgb(168, 85, 247)'
-                ][idx % 5],
-                backgroundColor: 'transparent',
-                borderWidth: 2,
-                pointRadius: 0,
-                tension: 0.1
-            }));
-        
-        if (avgTimeSeriesDatasets.length > 0) {
-            new Chart(avgTimeSeriesCtx, {
+        const tsCanvas = document.getElementById('avgTimeSeriesChart');
+        if (tsCanvas) {
+            try {
+                const avgTimeSeriesDatasets = scenarios
+                    .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
+                    .map((scenario, idx) => ({
+                        label: scenario.scenario + '-' + scenario.lod,
+                        data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
+                        borderColor: [
+                            'rgb(34, 197, 94)',
+                            'rgb(59, 130, 246)',
+                            'rgb(239, 68, 68)',
+                            'rgb(251, 191, 36)',
+                            'rgb(168, 85, 247)'
+                        ][idx %% 5],
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.1
+                    }));
+                
+                console.log('Time series datasets:', avgTimeSeriesDatasets);
+                
+                if (avgTimeSeriesDatasets.length > 0) {
+                    const tsChart = new Chart(tsCanvas, {
                 type: 'line',
                 data: { datasets: avgTimeSeriesDatasets },
                 options: {
@@ -615,6 +679,7 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
                     },
                     plugins: {
                         legend: {
+                            position: 'right',
                             labels: { color: 'rgb(209, 213, 219)' }
                         },
                         tooltip: {
@@ -647,9 +712,16 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
                     }
                 }
             });
+            console.log('Time series chart created successfully');
+                } else {
+                    tsCanvas.parentElement.innerHTML += 
+                        '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+                }
+            } catch (error) {
+                console.error('Error creating time series chart:', error);
+            }
         } else {
-            document.getElementById('avgTimeSeriesChart').parentElement.innerHTML += 
-                '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+            console.error('Could not find avgTimeSeriesChart canvas element');
         }
     </script>
 </body>
@@ -790,8 +862,19 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
 `, screenshotHTML, i+1, runTime, run.AvgFPS, run.MinFPS, run.MaxFPS, run.FrameTime)
 	}
 	
-	// Convert runs to JSON for the chart
-	runsJSON, _ := json.Marshal(scenario.Runs)
+	// Convert runs to JSON for the chart (exclude screenshots)
+	chartRuns := make([]map[string]interface{}, len(scenario.Runs))
+	for i, r := range scenario.Runs {
+		chartRuns[i] = map[string]interface{}{
+			"scenario":   r.Scenario,
+			"avgFPS":     r.AvgFPS,
+			"minFPS":     r.MinFPS,
+			"maxFPS":     r.MaxFPS,
+			"frameTime":  r.FrameTime,
+			"timeSeries": r.TimeSeries,
+		}
+	}
+	runsJSON, _ := json.Marshal(chartRuns)
 	
 	html += fmt.Sprintf(`
         </div>
@@ -870,7 +953,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                     'rgb(239, 68, 68)',
                     'rgb(251, 191, 36)',
                     'rgb(168, 85, 247)'
-                ][idx % 5],
+                ][idx %% 5],
                 backgroundColor: 'transparent',
                 borderWidth: 2,
                 pointRadius: 0,
@@ -890,6 +973,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                     },
                     plugins: {
                         legend: {
+                            position: 'right',
                             labels: { color: 'rgb(209, 213, 219)' }
                         },
                         tooltip: {
@@ -1003,7 +1087,7 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 		}
 	}
 	
-	// Write the latest commit as index.html
+	// Write the latest commit as index.html with adjusted paths
 	if latestCommitHTML != "" {
 		indexPath := filepath.Join(outputDir, "index.html")
 		if err := os.WriteFile(indexPath, []byte(latestCommitHTML), 0644); err != nil {
@@ -1011,21 +1095,27 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 		}
 		fmt.Printf("Generated %s (latest commit view)\n", indexPath)
 		
-		// Backup existing root index.html and copy new one
+		// Adjust paths for root level index.html
+		rootHTML := latestCommitHTML
+		// Fix scenario links to point into benchmark-static
+		rootHTML = strings.ReplaceAll(rootHTML, `href="scenario_`, `href="benchmark-static/scenario_`)
+		// Fix commit links
+		rootHTML = strings.ReplaceAll(rootHTML, `href="commit_`, `href="benchmark-static/commit_`)
+		// Fix overview link
+		rootHTML = strings.ReplaceAll(rootHTML, `href="overview.html"`, `href="benchmark-static/overview.html"`)
+		// Fix index link (self-reference stays at root)
+		rootHTML = strings.ReplaceAll(rootHTML, `href="benchmark-static/index.html"`, `href="index.html"`)
+		
+		// Backup existing root index.html
 		rootIndex := "index.html"
 		if _, err := os.Stat(rootIndex); err == nil {
-			// Backup existing index.html
 			backupPath := "index.html.backup"
 			os.Rename(rootIndex, backupPath)
 			fmt.Printf("Backed up existing index.html to %s\n", backupPath)
 		}
 		
-		// Copy the new index.html to root
-		input, err := os.ReadFile(indexPath)
-		if err != nil {
-			return fmt.Errorf("failed to read generated index: %v", err)
-		}
-		if err := os.WriteFile(rootIndex, input, 0644); err != nil {
+		// Write the adjusted HTML to root
+		if err := os.WriteFile(rootIndex, []byte(rootHTML), 0644); err != nil {
 			return fmt.Errorf("failed to write root index: %v", err)
 		}
 		fmt.Printf("📊 Dashboard available at: %s (shows latest commit)\n", rootIndex)
