@@ -324,46 +324,58 @@ func generateIndexHTML(commits []CommitSummary) string {
             </div>
         </div>
         
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div class="max-w-5xl mx-auto space-y-4">
 `
 	
-	for _, commit := range commits {
+	for i, commit := range commits {
 		shortCommit := commit.Commit
 		if len(shortCommit) > 7 {
 			shortCommit = shortCommit[:7]
 		}
 		
-		screenshotHTML := `<div class="w-full h-48 bg-gray-700 rounded-t-lg flex items-center justify-center">
+		screenshotHTML := `<div class="w-48 h-32 bg-gray-700 rounded-l-lg flex items-center justify-center flex-shrink-0">
                     <span class="text-gray-500">No screenshot</span>
                 </div>`
 		
 		if commit.Screenshot != "" {
 			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
                      alt="Benchmark screenshot" 
-                     class="w-full h-48 object-cover rounded-t-lg">`, commit.Screenshot)
+                     class="w-48 h-32 object-cover rounded-l-lg flex-shrink-0">`, commit.Screenshot)
 		}
 		
 		timestamp := time.Unix(commit.Timestamp, 0).Format("2006-01-02 15:04")
 		
+		// Add a "NEW" badge for the most recent commit
+		newBadge := ""
+		if i == 0 {
+			newBadge = `<span class="bg-green-600 text-white text-xs px-2 py-1 rounded ml-2">LATEST</span>`
+		}
+		
 		html += fmt.Sprintf(`
             <a href="commit_%s.html" 
-               class="block bg-gray-800 rounded-lg overflow-hidden hover:bg-gray-700 transition-colors">
+               class="flex bg-gray-800 rounded-lg overflow-hidden hover:bg-gray-700 transition-colors">
                 %s
-                <div class="p-4">
-                    <h3 class="font-mono text-sm mb-2">%s</h3>
-                    <div class="flex justify-between items-center mb-2">
-                        <span class="text-2xl font-bold">%.1f</span>
-                        <span class="text-sm text-gray-500">avg FPS</span>
+                <div class="flex-1 p-4">
+                    <div class="flex items-center mb-2">
+                        <h3 class="font-mono text-sm">%s</h3>
+                        %s
                     </div>
-                    <div class="text-sm text-gray-400">
-                        %d unique scenarios
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <div class="text-3xl font-bold">%.1f</div>
+                            <div class="text-sm text-gray-500">avg FPS</div>
+                        </div>
+                        <div>
+                            <div class="text-2xl font-semibold">%d</div>
+                            <div class="text-sm text-gray-500">scenarios tested</div>
+                        </div>
                     </div>
-                    <div class="text-xs text-gray-500 mt-2">
+                    <div class="text-xs text-gray-400 mt-3">
                         %s
                     </div>
                 </div>
             </a>
-`, commit.Commit, screenshotHTML, shortCommit, commit.AvgFPS, commit.ScenarioCount, timestamp)
+`, commit.Commit, screenshotHTML, shortCommit, newBadge, commit.AvgFPS, commit.ScenarioCount, timestamp)
 	}
 	
 	html += `
