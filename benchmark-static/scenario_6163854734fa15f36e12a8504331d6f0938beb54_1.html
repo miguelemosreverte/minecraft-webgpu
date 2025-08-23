@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>chunk_near - near - Performance Details</title>
+    <title>chunk-near - near - Performance Details</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -12,7 +12,7 @@
         <div class="mb-8">
             <a href="commit_6163854734fa15f36e12a8504331d6f0938beb54.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
             <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
-            <p class="text-xl text-gray-400">chunk_near (LOD: near) - Commit 6163854</p>
+            <p class="text-xl text-gray-400">chunk-near (LOD: near) - Commit 6163854</p>
         </div>
         
         <!-- Reproducibility Commands -->
@@ -25,7 +25,7 @@
                 </div>
                 <div class="flex items-center">
                     <span class="text-gray-500 mr-2">$</span>
-                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk_near --lod near --duration 3</code>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 3</code>
                 </div>
             </div>
         </div>
@@ -126,7 +126,7 @@
     </div>
     
     <script>
-        const runs = [{"avgFPS":113.90377807617188,"frameTime":8.779339790344238,"maxFPS":120,"minFPS":15.76170539855957,"scenario":"chunk_near","timeSeries":[19.080723,120,120,104.193344,119.2926,105.801445,115.86536,108.93939,118.17245,107.512436,109.65763,110.324036,109.92131,120,120,108.08815,106.73259,120,116.58294,120,109.76095,102.16808,106.52226,120,104.55603,112.16474,120,117.3422,112.32695,97.70913,120,120,120,107.47199,118.32977]},{"avgFPS":80.181396484375,"frameTime":12.471720695495605,"maxFPS":120,"minFPS":0.9902826547622681,"scenario":"chunk_near","timeSeries":[36.33336,120,120,120,118.50507,120,114.05598,120,120,120,120,120,120,111.0381,120,120,105.552505,104.3401,94.86653,77.05199,83.01999,120,120,113.09818,104.6235,111.252754,97.51618,119.217354]}];
+        const runs = [{"avgFPS":113.90377807617188,"frameTime":8.779339790344238,"maxFPS":120,"minFPS":15.76170539855957,"scenario":"chunk-near","timeSeries":[19.080723,120,120,104.193344,119.2926,105.801445,115.86536,108.93939,118.17245,107.512436,109.65763,110.324036,109.92131,120,120,108.08815,106.73259,120,116.58294,120,109.76095,102.16808,106.52226,120,104.55603,112.16474,120,117.3422,112.32695,97.70913,120,120,120,107.47199,118.32977]},{"avgFPS":80.181396484375,"frameTime":12.471720695495605,"maxFPS":120,"minFPS":0.9902826547622681,"scenario":"chunk-near","timeSeries":[36.33336,120,120,120,118.50507,120,114.05598,120,120,120,120,120,120,111.0381,120,120,105.552505,104.3401,94.86653,77.05199,83.01999,120,120,113.09818,104.6235,111.252754,97.51618,119.217354]}];
         
         const ctx = document.getElementById('runChart').getContext('2d');
         new Chart(ctx, {

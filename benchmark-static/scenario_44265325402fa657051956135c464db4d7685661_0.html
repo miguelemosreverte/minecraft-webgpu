@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>chunk_far - far - Performance Details</title>
+    <title>chunk-far - far - Performance Details</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -12,7 +12,7 @@
         <div class="mb-8">
             <a href="commit_44265325402fa657051956135c464db4d7685661.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
             <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
-            <p class="text-xl text-gray-400">chunk_far (LOD: far) - Commit 4426532</p>
+            <p class="text-xl text-gray-400">chunk-far (LOD: far) - Commit 4426532</p>
         </div>
         
         <!-- Reproducibility Commands -->
@@ -25,7 +25,7 @@
                 </div>
                 <div class="flex items-center">
                     <span class="text-gray-500 mr-2">$</span>
-                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk_far --lod far --duration 3</code>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 3</code>
                 </div>
             </div>
         </div>
@@ -98,7 +98,7 @@
     </div>
     
     <script>
-        const runs = [{"avgFPS":116.77977752685547,"frameTime":8.563126564025879,"maxFPS":120,"minFPS":20.978361129760742,"scenario":"chunk_far","timeSeries":[36.56457,120,100.12099,98.48578,110.32809,120,113.00818,120,120,120,112.99541,120,103.79008,111.514824,102.7846,81.062195,120,114.696434,120,119.05412,120,120,120,120,115.30369,107.4797,120,120,120,97.18686,120,108.450554,111.856316,109.74338,115.12448,96.25836,114.45468,120,120,120,120,120,120,120,113.12217,120,105.921455,120,101.19153,120,85.63569,120,95.85048,111.45994,106.45897,119.96641,120,115.912926,101.54088]}];
+        const runs = [{"avgFPS":116.77977752685547,"frameTime":8.563126564025879,"maxFPS":120,"minFPS":20.978361129760742,"scenario":"chunk-far","timeSeries":[36.56457,120,100.12099,98.48578,110.32809,120,113.00818,120,120,120,112.99541,120,103.79008,111.514824,102.7846,81.062195,120,114.696434,120,119.05412,120,120,120,120,115.30369,107.4797,120,120,120,97.18686,120,108.450554,111.856316,109.74338,115.12448,96.25836,114.45468,120,120,120,120,120,120,120,113.12217,120,105.921455,120,101.19153,120,85.63569,120,95.85048,111.45994,106.45897,119.96641,120,115.912926,101.54088]}];
         
         const ctx = document.getElementById('runChart').getContext('2d');
         new Chart(ctx, {

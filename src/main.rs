@@ -1317,11 +1317,11 @@ impl State {
         let max_fps = 1000.0 / min_frame_time;  // Max FPS comes from min frame time
         
         let scenario_name = match self.benchmark_scenario {
-            Some(Scenario::ChunkNear) => "chunk_near",
-            Some(Scenario::ChunkFar) => "chunk_far",
+            Some(Scenario::ChunkNear) => "chunk-near",
+            Some(Scenario::ChunkFar) => "chunk-far",
             Some(Scenario::SDF) => "sdf",
-            Some(Scenario::MultiChunk) => "multi_chunk",
-            Some(Scenario::StressTest) => "stress_test",
+            Some(Scenario::MultiChunk) => "multi-chunk",
+            Some(Scenario::StressTest) => "stress-test",
             None => "unknown",
         };
         

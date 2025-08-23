@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>chunk_near - near - Performance Details</title>
+    <title>chunk-near - near - Performance Details</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -12,7 +12,7 @@
         <div class="mb-8">
             <a href="commit_97e12f63c24ebf1cda62bfd61a3309b4a0d41fa6.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
             <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
-            <p class="text-xl text-gray-400">chunk_near (LOD: near) - Commit 97e12f6</p>
+            <p class="text-xl text-gray-400">chunk-near (LOD: near) - Commit 97e12f6</p>
         </div>
         
         <!-- Reproducibility Commands -->
@@ -25,7 +25,7 @@
                 </div>
                 <div class="flex items-center">
                     <span class="text-gray-500 mr-2">$</span>
-                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk_near --lod near --duration 3</code>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 3</code>
                 </div>
             </div>
         </div>
@@ -98,7 +98,7 @@
     </div>
     
     <script>
-        const runs = [{"avgFPS":111.70301818847656,"frameTime":8.952309608459473,"maxFPS":120,"minFPS":27.614391326904297,"scenario":"chunk_near","timeSeries":null}];
+        const runs = [{"avgFPS":111.70301818847656,"frameTime":8.952309608459473,"maxFPS":120,"minFPS":27.614391326904297,"scenario":"chunk-near","timeSeries":null}];
         
         const ctx = document.getElementById('runChart').getContext('2d');
         new Chart(ctx, {

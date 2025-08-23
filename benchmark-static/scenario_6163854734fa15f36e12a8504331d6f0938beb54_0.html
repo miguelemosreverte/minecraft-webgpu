@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>chunk_far - far - Performance Details</title>
+    <title>chunk-far - far - Performance Details</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -12,7 +12,7 @@
         <div class="mb-8">
             <a href="commit_6163854734fa15f36e12a8504331d6f0938beb54.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
             <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
-            <p class="text-xl text-gray-400">chunk_far (LOD: far) - Commit 6163854</p>
+            <p class="text-xl text-gray-400">chunk-far (LOD: far) - Commit 6163854</p>
         </div>
         
         <!-- Reproducibility Commands -->
@@ -25,7 +25,7 @@
                 </div>
                 <div class="flex items-center">
                     <span class="text-gray-500 mr-2">$</span>
-                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk_far --lod far --duration 3</code>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 3</code>
                 </div>
             </div>
         </div>
@@ -98,7 +98,7 @@
     </div>
     
     <script>
-        const runs = [{"avgFPS":76.77528381347656,"frameTime":13.025025367736816,"maxFPS":120,"minFPS":0.9931639432907104,"scenario":"chunk_far","timeSeries":[27.1996,120,118.08642,120,110.17918,120,120,120,106.71789,109.39971,120,111.353935,91.869545,120,101.295746,120,84.62563,91.34922,85.01233,120,113.52509,109.91677,120,119.32462,0.99316394]}];
+        const runs = [{"avgFPS":76.77528381347656,"frameTime":13.025025367736816,"maxFPS":120,"minFPS":0.9931639432907104,"scenario":"chunk-far","timeSeries":[27.1996,120,118.08642,120,110.17918,120,120,120,106.71789,109.39971,120,111.353935,91.869545,120,101.295746,120,84.62563,91.34922,85.01233,120,113.52509,109.91677,120,119.32462,0.99316394]}];
         
         const ctx = document.getElementById('runChart').getContext('2d');
         new Chart(ctx, {
