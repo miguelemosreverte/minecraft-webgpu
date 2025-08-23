@@ -35,8 +35,30 @@ const WORLD_SIZE: i32 = 256;
 const VOXEL_SIZE: f32 = 1.0;
 const SDF_RESOLUTION: i32 = 256;
 
-// SDF sampling with trilinear interpolation
-fn sample_sdf(pos: vec3<f32>) -> f32 {
+// Box SDF sampling with nearest neighbor (sharp corners for Minecraft-like appearance)
+fn sample_sdf_box(pos: vec3<f32>) -> f32 {
+    // Normalize position to texture coordinates [0, 1]
+    let world_size = vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE;
+    let normalized_pos = pos / world_size;
+    
+    // Check bounds
+    if (any(normalized_pos < vec3<f32>(0.0)) || any(normalized_pos > vec3<f32>(1.0))) {
+        return 100.0;
+    }
+    
+    // Convert to texture coordinates and use nearest neighbor
+    let tex_coords = normalized_pos * vec3<f32>(f32(SDF_RESOLUTION - 1));
+    let coord = vec3<i32>(round(tex_coords));
+    
+    // Clamp to valid texture bounds
+    let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(SDF_RESOLUTION - 1));
+    
+    // Sample with nearest neighbor (no interpolation for sharp corners)
+    return textureLoad(sdf_data, clamped_coord, 0).r;
+}
+
+// Smooth SDF sampling with trilinear interpolation
+fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
     // Normalize position to texture coordinates [0, 1]
     let world_size = vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE;
     let normalized_pos = pos / world_size;
@@ -71,6 +93,24 @@ fn sample_sdf(pos: vec3<f32>) -> f32 {
     let v1 = mix(v01, v11, frac.y);
     
     return mix(v0, v1, frac.z);
+}
+
+// Main SDF sampling function that switches based on LOD level
+fn sample_sdf(pos: vec3<f32>) -> f32 {
+    // lod_level: 0=far (smooth), 1=near (sharp), 0.5=medium (blend)
+    if (uniforms.lod_level >= 0.75) {
+        // Near LOD: Use box SDF for sharp 90-degree corners
+        return sample_sdf_box(pos);
+    } else if (uniforms.lod_level <= 0.25) {
+        // Far LOD: Use smooth interpolation for performance
+        return sample_sdf_smooth(pos);
+    } else {
+        // Medium LOD: Blend between box and smooth
+        let box_value = sample_sdf_box(pos);
+        let smooth_value = sample_sdf_smooth(pos);
+        let blend_factor = (uniforms.lod_level - 0.25) / 0.5; // Normalize to 0-1
+        return mix(smooth_value, box_value, blend_factor);
+    }
 }
 
 fn get_normal(p: vec3<f32>) -> vec3<f32> {

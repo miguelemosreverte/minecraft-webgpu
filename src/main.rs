@@ -722,11 +722,39 @@ impl State {
             Some(LODLevel::Medium) => (self.current_render_mode, 8.0, 0.5), // Medium detail
             Some(LODLevel::Far) => (self.current_render_mode, 16.0, 0.0),  // Low detail chunks
             Some(LODLevel::Auto) | None => {
-                // Auto LOD based on camera height/distance
-                let lod = if self.camera_pos.y > 200.0 { 0.0 } // Far LOD for high altitude
-                         else if self.camera_pos.y > 100.0 { 0.5 } // Medium LOD
-                         else { 1.0 }; // Near LOD for close-up
-                (self.current_render_mode, 5.0, lod)
+                // Auto LOD with smooth distance-based blending
+                // Calculate distance to world center (where terrain is focused)
+                let world_center = Point3::new(128.0, 64.0, 128.0);
+                let to_center = world_center - self.camera_pos;
+                let distance = (to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z).sqrt();
+                
+                // Define distance thresholds for LOD transitions
+                const NEAR_DISTANCE: f32 = 50.0;   // Full near LOD within this distance
+                const FAR_DISTANCE: f32 = 150.0;   // Full far LOD beyond this distance
+                
+                // Calculate LOD level with smooth transitions
+                let lod = if distance <= NEAR_DISTANCE {
+                    1.0  // Full near LOD (sharp corners)
+                } else if distance >= FAR_DISTANCE {
+                    0.0  // Full far LOD (smooth surfaces)
+                } else {
+                    // Smooth blend between near and far based on distance
+                    // Maps distance range [NEAR_DISTANCE, FAR_DISTANCE] to LOD range [1.0, 0.0]
+                    1.0 - ((distance - NEAR_DISTANCE) / (FAR_DISTANCE - NEAR_DISTANCE))
+                };
+                
+                // Adjust chunk grid size based on distance
+                let chunk_size = if distance < NEAR_DISTANCE {
+                    4.0  // High detail chunks for near view
+                } else if distance > FAR_DISTANCE {
+                    12.0  // Low detail chunks for far view
+                } else {
+                    // Smooth transition of chunk size
+                    let t = (distance - NEAR_DISTANCE) / (FAR_DISTANCE - NEAR_DISTANCE);
+                    4.0 + t * 8.0  // Interpolate from 4 to 12
+                };
+                
+                (self.current_render_mode, chunk_size, lod)
             }
         };
         
