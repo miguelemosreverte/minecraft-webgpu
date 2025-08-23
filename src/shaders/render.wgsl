@@ -12,7 +12,7 @@ struct Uniforms {
     aa_mode: f32,
     chunk_grid_size: f32,
     lod_level: f32,    // 0=far, 0.5=medium, 1=near, 2=detail
-    padding: f32,
+    sdf_resolution: f32,  // Actual resolution of the current SDF texture
 }
 
 struct PerformanceStats {
@@ -33,7 +33,6 @@ struct PerformanceStats {
 
 const WORLD_SIZE: i32 = 256;
 const VOXEL_SIZE: f32 = 1.0;
-const SDF_RESOLUTION: i32 = 256;
 
 // Box SDF sampling with nearest neighbor (sharp corners for Minecraft-like appearance)
 fn sample_sdf_box(pos: vec3<f32>) -> f32 {
@@ -46,12 +45,15 @@ fn sample_sdf_box(pos: vec3<f32>) -> f32 {
         return 100.0;
     }
     
+    // Use dynamic SDF resolution from uniforms
+    let sdf_res = uniforms.sdf_resolution;
+    
     // Convert to texture coordinates and use nearest neighbor
-    let tex_coords = normalized_pos * vec3<f32>(f32(SDF_RESOLUTION - 1));
+    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
     let coord = vec3<i32>(round(tex_coords));
     
     // Clamp to valid texture bounds
-    let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(SDF_RESOLUTION - 1));
+    let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
     
     // Sample with nearest neighbor (no interpolation for sharp corners)
     return textureLoad(sdf_data, clamped_coord, 0).r;
@@ -68,10 +70,13 @@ fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
         return 100.0;
     }
     
+    // Use dynamic SDF resolution from uniforms
+    let sdf_res = uniforms.sdf_resolution;
+    
     // Convert to texture coordinates
-    let tex_coords = normalized_pos * vec3<f32>(f32(SDF_RESOLUTION - 1));
+    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
     let coord0 = vec3<i32>(floor(tex_coords));
-    let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(SDF_RESOLUTION - 1));
+    let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(i32(sdf_res) - 1));
     let frac = fract(tex_coords);
     
     // Sample 8 corners for trilinear interpolation
@@ -114,7 +119,8 @@ fn sample_sdf(pos: vec3<f32>) -> f32 {
 }
 
 fn get_normal(p: vec3<f32>) -> vec3<f32> {
-    let eps = 0.01;
+    // Use smaller epsilon for box SDF to get sharper normals
+    let eps = select(0.01, 0.005, uniforms.lod_level >= 0.75);
     let h = vec2<f32>(eps, 0.0);
     
     return normalize(vec3<f32>(
@@ -173,23 +179,35 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
         last_sign = current_sign;
         
         // Hit detection with adaptive threshold
-        let threshold = 0.0005 + t * 0.000001;
+        // For box SDF (near LOD), use tighter threshold for sharp edges
+        let base_threshold = select(0.0005, 0.0001, uniforms.lod_level >= 0.75);
+        let threshold = base_threshold + t * 0.000001;
         if (abs(d) < threshold) {
             result.t = t;
             return result;
         }
         
-        // Adaptive step size - more conservative overall
-        var step_mult = 0.7; // Default conservative
-        if (abs(d) < 0.1) {
-            step_mult = 0.3; // Very careful near surfaces
-        } else if (abs(d) < 0.5) {
-            step_mult = 0.5;
-        } else if (t > max_dist * 0.7) {
-            step_mult = 1.2; // Can be more aggressive when far
+        // For box SDF (near LOD), use fixed small steps only when VERY close to surface
+        // This prevents overshooting on sharp edges while maintaining performance
+        var step_size: f32;
+        if (uniforms.lod_level >= 0.75 && abs(d) < 0.05) {
+            // Fixed small step for box SDF very near surfaces (tighter threshold)
+            step_size = 0.025;  // Slightly larger step
+        } else if (uniforms.lod_level >= 0.75 && abs(d) < 0.2) {
+            // Gradual transition zone
+            step_size = mix(0.025, abs(d) * 0.7, (abs(d) - 0.05) / 0.15);
+        } else {
+            // Adaptive step size for smooth SDF or when far from surface
+            var step_mult = 0.9;  // More aggressive
+            if (abs(d) < 0.5) {
+                step_mult = 0.7;
+            } else if (t > max_dist * 0.3) {
+                step_mult = 1.8;  // Much more aggressive when far
+            }
+            step_size = max(abs(d) * step_mult, 0.002);
         }
         
-        t = t + max(abs(d) * step_mult, 0.0001);
+        t = t + step_size;
         
         if (t > max_dist) {
             break;

@@ -1,0 +1,33 @@
+# Benchmark Configuration
+# This file controls how benchmarks are grouped and displayed
+# Update the 'version' when starting a new experiment
+
+version: "v1-baseline"
+description: "Baseline performance with correct LOD rendering"
+
+scenarios:
+  chunk-near:
+    command: "cargo run --release -- --benchmark --scenario chunk-near --duration 6 --lock-camera"
+    description: "Near LOD with detailed voxel rendering"
+    tags:
+      - "baseline"
+      - "near-lod"
+    
+  chunk-far:
+    command: "cargo run --release -- --benchmark --scenario chunk-far --duration 6 --lock-camera"
+    description: "Far LOD with simplified rendering"
+    tags:
+      - "baseline"
+      - "far-lod"
+    
+  sdf:
+    command: "cargo run --release -- --benchmark --scenario sdf --duration 6 --lock-camera"
+    description: "Pure SDF rendering mode"
+    tags:
+      - "baseline"
+      - "sdf-mode"
+
+# When you want to start a new experiment (e.g., improving chunk-near visuals):
+# 1. Change 'version' to something like "v2-improved-visuals"
+# 2. Update the relevant scenario descriptions
+# 3. All subsequent runs will be grouped under the new version

@@ -56,6 +56,14 @@ struct Args {
     /// Output path for benchmark results
     #[arg(short, long, default_value = "perfmon.db")]
     output: String,
+    
+    /// Save screenshots as PNG files (in addition to database)
+    #[arg(long)]
+    save_screenshots: bool,
+    
+    /// Lock camera position and rotation during benchmark (for automated runs)
+    #[arg(long)]
+    lock_camera: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -117,7 +125,7 @@ struct Uniforms {
     aa_mode: f32,
     chunk_grid_size: f32,
     lod_level: f32,  // 0=far, 1=near, 2=detail
-    padding: [f32; 1],
+    sdf_resolution: f32,  // Actual resolution of the current SDF texture
 }
 
 // Performance statistics structure
@@ -184,6 +192,10 @@ struct State {
     // LOD control
     forced_lod: Option<LODLevel>,
     current_render_mode: f32,
+    
+    // CLI flags
+    save_screenshots: bool,
+    lock_camera: bool,
 }
 
 impl State {
@@ -258,7 +270,7 @@ impl State {
             aa_mode: 0.0,
             chunk_grid_size: 5.0,
             lod_level: 1.0, // Default to near LOD
-            padding: [0.0],
+            sdf_resolution: 256.0, // Default to main texture resolution
         };
         
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -504,6 +516,8 @@ impl State {
             benchmark_screenshot: None,
             forced_lod: args.lod,
             current_render_mode: args.render_mode.unwrap_or(0.0),
+            save_screenshots: args.save_screenshots,
+            lock_camera: args.lock_camera,
         })
     }
     
@@ -662,24 +676,26 @@ impl State {
     }
     
     fn update(&mut self, dt: f32) {
-        // Apply mouse look (same as index.html)
-        const LOOK_SPEED: f32 = 0.003;
-        self.camera_yaw += self.mouse_delta.0 * LOOK_SPEED;
-        self.camera_pitch += self.mouse_delta.1 * LOOK_SPEED;
+        // Apply mouse look (disabled when camera is locked)
+        if !self.lock_camera {
+            const LOOK_SPEED: f32 = 0.003;
+            self.camera_yaw += self.mouse_delta.0 * LOOK_SPEED;
+            self.camera_pitch += self.mouse_delta.1 * LOOK_SPEED;
+            
+            // Clamp pitch to prevent camera flipping
+            self.camera_pitch = self.camera_pitch.clamp(-1.57 + 0.01, 1.57 - 0.01);
+        }
         
         // Reset mouse delta after applying (crucial!)
         self.mouse_delta = (0.0, 0.0);
-        
-        // Clamp pitch to prevent camera flipping
-        self.camera_pitch = self.camera_pitch.clamp(-1.57 + 0.01, 1.57 - 0.01);
         // Take screenshot on frame 5
         if self.frame_count == 5 && !self.screenshot_pending {
             self.screenshot_pending = true;
             log::info!("Attempting to take screenshot...");
         }
         
-        // Apply camera velocity
-        if self.camera_velocity.magnitude() > 0.001 {
+        // Apply camera velocity (disabled when camera is locked)
+        if !self.lock_camera && self.camera_velocity.magnitude() > 0.001 {
             let forward = Vector3::new(
                 self.camera_yaw.cos() * self.camera_pitch.cos(),
                 self.camera_pitch.sin(),
@@ -759,6 +775,10 @@ impl State {
             }
         };
         
+        // Always use 256 since we're always using the main texture
+        // TODO: Implement proper texture switching for different LODs
+        let sdf_resolution = 256.0;
+        
         let uniforms = Uniforms {
             camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z, 0.0],
             camera_mat_col0: [right.x, right.y, right.z, 0.0],
@@ -770,7 +790,7 @@ impl State {
             aa_mode: 0.0,
             chunk_grid_size,
             lod_level,
-            padding: [0.0],
+            sdf_resolution,
         };
         
         self.queue.write_buffer(
@@ -991,14 +1011,17 @@ impl State {
                 image::ImageFormat::Png
             ) {
                 self.benchmark_screenshot = Some(png_bytes);
-                log::info!("Screenshot captured for benchmark");
+                log::info!("Screenshot captured for benchmark (stored in database)");
             }
         }
         
-        if let Err(e) = img.save(&filename) {
-            log::error!("Failed to save screenshot: {}", e);
-        } else {
-            log::info!("Screenshot saved: {} ({}x{})", filename, self.size.width, self.size.height);
+        // Only save PNG file if explicitly requested
+        if self.save_screenshots {
+            if let Err(e) = img.save(&filename) {
+                log::error!("Failed to save screenshot: {}", e);
+            } else {
+                log::info!("Screenshot saved to file: {} ({}x{})", filename, self.size.width, self.size.height);
+            }
         }
     }
     
@@ -1157,22 +1180,24 @@ impl State {
                 &mut std::io::Cursor::new(&mut png_bytes), 
                 image::ImageFormat::Png
             ) {
-                // Save to file
-                if let Err(e) = img.save(&filename) {
-                    log::error!("Failed to save screenshot: {}", e);
-                } else {
-                    log::info!("Screenshot saved: {}", filename);
-                    log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
-                    log::info!("Camera position: ({:.1}, {:.1}, {:.1})", 
-                              self.camera_pos.x, self.camera_pos.y, self.camera_pos.z);
-                    log::info!("Camera rotation: (yaw: {:.2}°, pitch: {:.2}°)",
-                              self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees());
-                    
-                    // Store screenshot data for benchmark
-                    if self.benchmark_mode {
-                        self.benchmark_screenshot = Some(png_bytes.clone());
-                        log::info!("Screenshot captured for benchmark");
+                // Only save to file if explicitly requested
+                if self.save_screenshots {
+                    if let Err(e) = img.save(&filename) {
+                        log::error!("Failed to save screenshot: {}", e);
+                    } else {
+                        log::info!("Screenshot saved to file: {}", filename);
+                        log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
+                        log::info!("Camera position: ({:.1}, {:.1}, {:.1})", 
+                                  self.camera_pos.x, self.camera_pos.y, self.camera_pos.z);
+                        log::info!("Camera rotation: (yaw: {:.2}°, pitch: {:.2}°)",
+                                  self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees());
                     }
+                }
+                
+                // Store screenshot data for benchmark (always stored in database)
+                if self.benchmark_mode {
+                    self.benchmark_screenshot = Some(png_bytes.clone());
+                    log::info!("Screenshot captured for benchmark (stored in database)");
                 }
                 
                 return Some(png_bytes);
@@ -1199,33 +1224,42 @@ impl State {
                 ..
             } => {
                 let is_pressed = keyboard_event.state == ElementState::Pressed;
-                let speed = if is_pressed { 1.0 } else { 0.0 };
                 
+                // Handle movement keys (disabled when camera is locked)
+                if !self.lock_camera {
+                    let speed = if is_pressed { 1.0 } else { 0.0 };
+                    
+                    match keyboard_event.physical_key {
+                        PhysicalKey::Code(KeyCode::KeyW) => {
+                            self.camera_velocity.z = -speed;  // Move forward (negative z)
+                            return true;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyS) => {
+                            self.camera_velocity.z = speed;   // Move backward (positive z)
+                            return true;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyA) => {
+                            self.camera_velocity.x = -speed;
+                            return true;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyD) => {
+                            self.camera_velocity.x = speed;
+                            return true;
+                        }
+                        PhysicalKey::Code(KeyCode::Space) => {
+                            self.camera_velocity.y = speed;
+                            return true;
+                        }
+                        PhysicalKey::Code(KeyCode::ShiftLeft) => {
+                            self.camera_velocity.y = -speed;
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+                
+                // Handle other keys (always enabled)
                 match keyboard_event.physical_key {
-                    PhysicalKey::Code(KeyCode::KeyW) => {
-                        self.camera_velocity.z = -speed;  // Move forward (negative z)
-                        true
-                    }
-                    PhysicalKey::Code(KeyCode::KeyS) => {
-                        self.camera_velocity.z = speed;   // Move backward (positive z)
-                        true
-                    }
-                    PhysicalKey::Code(KeyCode::KeyA) => {
-                        self.camera_velocity.x = -speed;
-                        true
-                    }
-                    PhysicalKey::Code(KeyCode::KeyD) => {
-                        self.camera_velocity.x = speed;
-                        true
-                    }
-                    PhysicalKey::Code(KeyCode::Space) => {
-                        self.camera_velocity.y = speed;
-                        true
-                    }
-                    PhysicalKey::Code(KeyCode::ShiftLeft) => {
-                        self.camera_velocity.y = -speed;
-                        true
-                    }
                     PhysicalKey::Code(KeyCode::F12) | PhysicalKey::Code(KeyCode::F2) if is_pressed => {
                         self.take_screenshot();
                         log::info!("Taking screenshot...");
@@ -1463,6 +1497,25 @@ impl State {
             log::error!("Failed to insert benchmark result: {}", e);
         } else {
             log::info!("Benchmark results saved to database");
+            
+            // Automatically generate dashboard after saving results
+            log::info!("Generating dashboard...");
+            match std::process::Command::new("./benchmark")
+                .arg("-generate")
+                .output() 
+            {
+                Ok(output) => {
+                    if output.status.success() {
+                        log::info!("Dashboard generated successfully at index.html");
+                    } else {
+                        log::error!("Dashboard generation failed: {}", 
+                                  String::from_utf8_lossy(&output.stderr));
+                    }
+                }
+                Err(e) => {
+                    log::error!("Failed to run dashboard generator: {}", e);
+                }
+            }
         }
     }
     
@@ -1486,8 +1539,8 @@ impl State {
                 self.forced_lod = None;
                 self.current_render_mode = 1.0; // SDF mode
                 self.camera_pos = Point3::new(31.1, 114.0, 99.1);
-                self.camera_yaw = 3.654;
-                self.camera_pitch = 1.166;
+                self.camera_yaw = 3.355; // Same as chunk scenarios
+                self.camera_pitch = 0.991; // Same as chunk scenarios
             }
             Scenario::MultiChunk => {
                 self.forced_lod = Some(LODLevel::Auto);

@@ -13,8 +13,8 @@
             <div class="flex justify-between items-start mb-4">
                 <a href="overview.html" class="text-blue-400 hover:text-blue-300">← All Commits</a>
                 <div class="flex gap-2">
-                    <a href="index.html" class="text-blue-400 hover:text-blue-300">Latest</a>
-                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">Overview</a>
+                    <a href="../index.html" class="text-blue-400 hover:text-blue-300">Aggregated View</a>
+                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">All Commits</a>
                 </div>
             </div>
             <h1 class="text-4xl font-bold mb-2">Commit Details</h1>
@@ -79,12 +79,16 @@
         
         <div class="bg-gray-800 p-6 rounded-lg mb-6">
             <h2 class="text-xl font-semibold mb-4">Performance Comparison</h2>
-            <canvas id="fpsChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="fpsChart"></canvas>
+            </div>
         </div>
         
         <div class="bg-gray-800 p-6 rounded-lg">
             <h2 class="text-xl font-semibold mb-4">FPS Time Series (Averaged per Scenario)</h2>
-            <canvas id="avgTimeSeriesChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="avgTimeSeriesChart"></canvas>
+            </div>
         </div>
     </div>
     
@@ -157,6 +161,7 @@
                     },
                     options: {
                         responsive: true,
+                        maintainAspectRatio: false,
                         plugins: {
                             legend: {
                                 position: 'right',
@@ -234,6 +239,7 @@
                 data: { datasets: avgTimeSeriesDatasets },
                 options: {
                     responsive: true,
+                    maintainAspectRatio: false,
                     interaction: {
                         mode: 'index',
                         intersect: false

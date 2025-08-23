@@ -20,6 +20,7 @@ import (
 type Benchmark struct {
 	Scenario   string    `json:"scenario"`
 	Commit     string    `json:"commit"`
+	SourceHash string    `json:"sourceHash"`
 	Timestamp  int64     `json:"timestamp"`
 	AvgFPS     float64   `json:"avgFPS"`
 	MinFPS     float64   `json:"minFPS"`
@@ -58,6 +59,22 @@ type CommitSummary struct {
 	Screenshot    string  `json:"screenshot"`
 }
 
+type SourceCodeGroup struct {
+	SourceHash    string  `json:"sourceHash"`
+	Scenario      string  `json:"scenario"`
+	LOD           string  `json:"lod"`
+	AvgFPS        float64 `json:"avgFPS"`
+	MinFPS        float64 `json:"minFPS"`
+	MaxFPS        float64 `json:"maxFPS"`
+	FrameTime     float64 `json:"frameTime"`
+	RunCount      int     `json:"runCount"`
+	CommitCount   int     `json:"commitCount"`
+	Commits       []string `json:"commits"`
+	Screenshot    string  `json:"screenshot"`
+	Runs          []Benchmark `json:"runs"`
+	AvgTimeSeries []float64 `json:"avgTimeSeries"`
+}
+
 func runBenchmark(scenario, lod string, duration int) error {
 	fmt.Printf("\n📊 Running benchmark: scenario=%s, lod=%s, duration=%ds\n", scenario, lod, duration)
 	
@@ -84,6 +101,7 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		SELECT 
 			scenario,
 			commit_hash,
+			COALESCE(source_hash, '') as source_hash,
 			timestamp,
 			avg_fps,
 			min_fps,
@@ -114,6 +132,7 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		err := rows.Scan(
 			&b.Scenario,
 			&b.Commit,
+			&b.SourceHash,
 			&b.Timestamp,
 			&b.AvgFPS,
 			&b.MinFPS,
@@ -162,6 +181,110 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 	}
 	
 	return benchmarks, nil
+}
+
+func groupBySourceAndScenario(benchmarks []Benchmark) []SourceCodeGroup {
+	groupMap := make(map[string]*SourceCodeGroup)
+	commitsSeen := make(map[string]map[string]bool) // key -> commits
+	
+	for _, b := range benchmarks {
+		// Group by source hash + scenario + lod
+		key := fmt.Sprintf("%s-%s-%s", b.SourceHash, b.Scenario, b.LOD)
+		
+		if _, exists := groupMap[key]; !exists {
+			groupMap[key] = &SourceCodeGroup{
+				SourceHash: b.SourceHash,
+				Scenario:   b.Scenario,
+				LOD:        b.LOD,
+				MinFPS:     999999,
+				MaxFPS:     0,
+				Commits:    []string{},
+			}
+			commitsSeen[key] = make(map[string]bool)
+		}
+		
+		group := groupMap[key]
+		group.Runs = append(group.Runs, b)
+		group.RunCount++
+		
+		// Track unique commits
+		if !commitsSeen[key][b.Commit] {
+			commitsSeen[key][b.Commit] = true
+			group.Commits = append(group.Commits, b.Commit[:7]) // Short commit hash
+			group.CommitCount++
+		}
+		
+		// Update aggregated stats
+		group.AvgFPS = (group.AvgFPS*float64(group.RunCount-1) + b.AvgFPS) / float64(group.RunCount)
+		group.FrameTime = (group.FrameTime*float64(group.RunCount-1) + b.FrameTime) / float64(group.RunCount)
+		
+		// Track overall min/max across all runs
+		if b.MinFPS < group.MinFPS {
+			group.MinFPS = b.MinFPS
+		}
+		if b.MaxFPS > group.MaxFPS {
+			group.MaxFPS = b.MaxFPS
+		}
+		
+		// Use first available screenshot
+		if group.Screenshot == "" && b.Screenshot != "" {
+			group.Screenshot = b.Screenshot
+		}
+	}
+	
+	// Calculate averaged time series for each group
+	for _, g := range groupMap {
+		if len(g.Runs) > 0 {
+			// Find max length of time series
+			maxLen := 0
+			for _, run := range g.Runs {
+				if len(run.TimeSeries) > maxLen {
+					maxLen = len(run.TimeSeries)
+				}
+			}
+			
+			// Average the time series
+			if maxLen > 0 {
+				g.AvgTimeSeries = make([]float64, maxLen)
+				counts := make([]int, maxLen)
+				
+				for _, run := range g.Runs {
+					for i, fps := range run.TimeSeries {
+						if i < maxLen {
+							g.AvgTimeSeries[i] += fps
+							counts[i]++
+						}
+					}
+				}
+				
+				// Calculate averages
+				for i := range g.AvgTimeSeries {
+					if counts[i] > 0 {
+						g.AvgTimeSeries[i] /= float64(counts[i])
+					}
+				}
+			}
+		}
+	}
+	
+	// Convert to slice and sort for consistent ordering
+	var groups []SourceCodeGroup
+	for _, g := range groupMap {
+		groups = append(groups, *g)
+	}
+	
+	// Sort by source hash, scenario name, then by LOD for consistent ordering
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].SourceHash != groups[j].SourceHash {
+			return groups[i].SourceHash < groups[j].SourceHash
+		}
+		if groups[i].Scenario != groups[j].Scenario {
+			return groups[i].Scenario < groups[j].Scenario
+		}
+		return groups[i].LOD < groups[j].LOD
+	})
+	
+	return groups
 }
 
 func groupByScenario(benchmarks []Benchmark) []ScenarioGroup {
@@ -317,8 +440,8 @@ func generateIndexHTML(commits []CommitSummary) string {
                     <p class="text-gray-400">Voxel Engine Benchmark Results - All Commits</p>
                 </div>
                 <div class="flex gap-2">
-                    <a href="index.html" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition-colors">
-                        Latest Commit
+                    <a href="../index.html" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition-colors">
+                        Aggregated View
                     </a>
                 </div>
             </div>
@@ -387,6 +510,261 @@ func generateIndexHTML(commits []CommitSummary) string {
 	return html
 }
 
+func generateSourceGroupHTML(sourceGroups []SourceCodeGroup) string {
+	return generateSourceGroupHTMLWithPaths(sourceGroups, false)
+}
+
+func generateSourceGroupHTMLWithPaths(sourceGroups []SourceCodeGroup, isRoot bool) string {
+	if len(sourceGroups) == 0 {
+		return "<p>No benchmark data available</p>"
+	}
+	
+	// Determine the correct path for overview link
+	overviewPath := "overview.html"
+	if isRoot {
+		overviewPath = "benchmark-static/overview.html"
+	}
+	
+	// Get source hash for display
+	sourceHash := ""
+	if len(sourceGroups) > 0 {
+		sourceHash = sourceGroups[0].SourceHash
+		if len(sourceHash) > 8 {
+			sourceHash = sourceHash[:8]
+		}
+	}
+	
+	html := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Performance Dashboard - Current Source</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <div class="mb-8">
+            <div class="flex justify-between items-start mb-4">
+                <div>
+                    <h1 class="text-4xl font-bold mb-2">Aggregated Performance (Current Source)</h1>
+                    <p class="text-gray-400">Source Hash: %s | Showing accumulated statistics across multiple runs</p>
+                </div>
+                <div class="flex gap-2">
+                    <a href="%s" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition-colors">View Individual Commits</a>
+                </div>
+            </div>
+        </div>
+        
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+`, sourceHash, overviewPath)
+	
+	// Generate cards for each scenario
+	for _, g := range sourceGroups {
+		screenshotHTML := `<div class="w-full h-48 bg-gray-700 rounded-t-lg flex items-center justify-center">
+                    <span class="text-gray-500">No screenshot</span>
+                </div>`
+		
+		if g.Screenshot != "" {
+			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
+                     alt="%s" 
+                     class="w-full h-48 object-cover rounded-t-lg">`, g.Screenshot, g.Scenario)
+		}
+		
+		// Show commits involved
+		commitList := ""
+		if len(g.Commits) > 3 {
+			commitList = fmt.Sprintf("%s... (+%d more)", strings.Join(g.Commits[:3], ", "), len(g.Commits)-3)
+		} else {
+			commitList = strings.Join(g.Commits, ", ")
+		}
+		
+		// Generate filename for aggregated scenario page
+		scenarioFile := fmt.Sprintf("aggregated_%s_%s.html", g.Scenario, g.LOD)
+		
+		html += fmt.Sprintf(`
+            <a href="benchmark-static/%s" class="block hover:transform hover:scale-105 transition-transform">
+                <div class="bg-gray-800 rounded-lg overflow-hidden hover:ring-2 hover:ring-blue-500">
+                    %s
+                    <div class="p-4">
+                        <div class="flex justify-between items-start mb-2">
+                            <h3 class="font-semibold text-lg">%s</h3>
+                            <span class="text-xs bg-green-600 px-2 py-1 rounded">%d runs</span>
+                        </div>
+                        <div class="text-sm text-gray-400 mb-2">LOD: %s</div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-2xl font-bold">%.1f</span>
+                            <span class="text-sm text-gray-500">avg FPS</span>
+                        </div>
+                        <div class="text-xs text-gray-500 mt-2">
+                            Frame time: %.2fms
+                        </div>
+                        <div class="text-xs text-gray-400 mt-1">
+                            Range: %.1f - %.1f FPS
+                        </div>
+                        <div class="text-xs text-gray-400 mt-2">
+                            Commits: %s
+                        </div>
+                    </div>
+                </div>
+            </a>
+`, scenarioFile, screenshotHTML, g.Scenario, g.RunCount, g.LOD, g.AvgFPS, g.FrameTime, g.MinFPS, g.MaxFPS, commitList)
+	}
+	
+	html += `
+        </div>
+        
+        <div class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">Performance Comparison</h2>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                    <canvas id="perfChart"></canvas>
+                </div>
+            </div>
+        </div>
+        
+        <div class="mb-8">
+            <h2 class="text-2xl font-semibold mb-4">FPS Time Series (Averaged)</h2>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                    <canvas id="timeSeriesChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>`
+	
+	// Add chart data
+	chartGroups := make([]map[string]interface{}, len(sourceGroups))
+	for i, g := range sourceGroups {
+		chartGroups[i] = map[string]interface{}{
+			"scenario":      g.Scenario,
+			"lod":          g.LOD,
+			"avgFPS":       g.AvgFPS,
+			"minFPS":       g.MinFPS,
+			"maxFPS":       g.MaxFPS,
+			"frameTime":    g.FrameTime,
+			"runCount":     g.RunCount,
+			"avgTimeSeries": g.AvgTimeSeries,
+		}
+	}
+	
+	groupsJSON, _ := json.Marshal(chartGroups)
+	html += fmt.Sprintf(`
+        const scenarios = %s;
+        
+        // Performance comparison chart
+        const perfCanvas = document.getElementById('perfChart');
+        if (perfCanvas) {
+            const perfChart = new Chart(perfCanvas, {
+                type: 'bar',
+                data: {
+                    labels: scenarios.map(s => {
+                        if (s.lod === 'default' || s.lod === 'auto') {
+                            return s.scenario + ' (' + s.runCount + ' runs)';
+                        }
+                        return s.scenario + ' [lod:' + s.lod + '] (' + s.runCount + ' runs)';
+                    }),
+                    datasets: [{
+                        label: 'Average FPS',
+                        data: scenarios.map(s => s.avgFPS),
+                        backgroundColor: 'rgba(34, 197, 94, 0.7)',
+                        borderColor: 'rgb(34, 197, 94)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                        },
+                        title: {
+                            display: true,
+                            text: 'Performance by Scenario (with run counts)'
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Frames Per Second'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        
+        // Time series chart
+        const timeSeriesCanvas = document.getElementById('timeSeriesChart');
+        if (timeSeriesCanvas) {
+            const avgTimeSeriesDatasets = scenarios
+                .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
+                .map((scenario, idx) => ({
+                    label: scenario.lod === 'default' || scenario.lod === 'auto' 
+                        ? scenario.scenario + ' (' + scenario.runCount + ' runs avg)'
+                        : scenario.scenario + ' [lod:' + scenario.lod + '] (' + scenario.runCount + ' runs avg)',
+                    data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
+                    borderColor: [
+                        'rgb(34, 197, 94)',
+                        'rgb(59, 130, 246)',
+                        'rgb(251, 191, 36)',
+                        'rgb(239, 68, 68)',
+                    ][idx %% 4],
+                    backgroundColor: 'transparent',
+                    tension: 0.1
+                }));
+            
+            if (avgTimeSeriesDatasets.length > 0) {
+                new Chart(timeSeriesCanvas, {
+                    type: 'line',
+                    data: {
+                        datasets: avgTimeSeriesDatasets
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'right',
+                            },
+                            title: {
+                                display: true,
+                                text: 'FPS Over Time (Averaged Across All Runs)'
+                            }
+                        },
+                        scales: {
+                            x: {
+                                type: 'linear',
+                                title: {
+                                    display: true,
+                                    text: 'Time (seconds)'
+                                }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                title: {
+                                    display: true,
+                                    text: 'Frames Per Second'
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    </script>
+</body>
+</html>`, string(groupsJSON))
+	
+	return html
+}
+
 func generateCommitHTML(commit string, benchmarks []Benchmark) string {
 	// Filter benchmarks for this commit
 	var commitBenchmarks []Benchmark
@@ -435,8 +813,8 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
             <div class="flex justify-between items-start mb-4">
                 <a href="overview.html" class="text-blue-400 hover:text-blue-300">← All Commits</a>
                 <div class="flex gap-2">
-                    <a href="index.html" class="text-blue-400 hover:text-blue-300">Latest</a>
-                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">Overview</a>
+                    <a href="../index.html" class="text-blue-400 hover:text-blue-300">Aggregated View</a>
+                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">All Commits</a>
                 </div>
             </div>
             <h1 class="text-4xl font-bold mb-2">Commit Details</h1>
@@ -537,12 +915,16 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
         
         <div class="bg-gray-800 p-6 rounded-lg mb-6">
             <h2 class="text-xl font-semibold mb-4">Performance Comparison</h2>
-            <canvas id="fpsChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="fpsChart"></canvas>
+            </div>
         </div>
         
         <div class="bg-gray-800 p-6 rounded-lg">
             <h2 class="text-xl font-semibold mb-4">FPS Time Series (Averaged per Scenario)</h2>
-            <canvas id="avgTimeSeriesChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="avgTimeSeriesChart"></canvas>
+            </div>
         </div>
     </div>
     
@@ -615,6 +997,7 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
                     },
                     options: {
                         responsive: true,
+                        maintainAspectRatio: false,
                         plugins: {
                             legend: {
                                 position: 'right',
@@ -692,6 +1075,7 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
                 data: { datasets: avgTimeSeriesDatasets },
                 options: {
                     responsive: true,
+                    maintainAspectRatio: false,
                     interaction: {
                         mode: 'index',
                         intersect: false
@@ -900,12 +1284,16 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
         
         <div class="bg-gray-800 p-6 rounded-lg mb-6">
             <h2 class="text-xl font-semibold mb-4">Run-to-Run Performance</h2>
-            <canvas id="runChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="runChart"></canvas>
+            </div>
         </div>
         
         <div class="bg-gray-800 p-6 rounded-lg">
             <h2 class="text-xl font-semibold mb-4">FPS Time Series (Per Run)</h2>
-            <canvas id="timeSeriesChart"></canvas>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="timeSeriesChart"></canvas>
+            </div>
         </div>
     </div>
     
@@ -939,6 +1327,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
             },
             options: {
                 responsive: true,
+                maintainAspectRatio: false,
                 plugins: {
                     legend: {
                         labels: { color: 'rgb(209, 213, 219)' }
@@ -986,6 +1375,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                 data: { datasets: timeSeriesDatasets },
                 options: {
                     responsive: true,
+                    maintainAspectRatio: false,
                     interaction: {
                         mode: 'index',
                         intersect: false
@@ -1036,6 +1426,260 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
 	return html
 }
 
+// generateAggregatedScenarioHTML generates a detail page for a specific scenario across all commits
+func generateAggregatedScenarioHTML(scenario string, lod string, benchmarks []Benchmark) string {
+	// Filter benchmarks for this scenario+lod combination
+	var scenarioBenchmarks []Benchmark
+	for _, b := range benchmarks {
+		if b.Scenario == scenario && b.LOD == lod {
+			scenarioBenchmarks = append(scenarioBenchmarks, b)
+		}
+	}
+	
+	if len(scenarioBenchmarks) == 0 {
+		return "<p>No data available for this scenario</p>"
+	}
+	
+	// Group by commit for display
+	commitGroups := make(map[string][]Benchmark)
+	for _, b := range scenarioBenchmarks {
+		commitGroups[b.Commit] = append(commitGroups[b.Commit], b)
+	}
+	
+	// Calculate aggregate statistics
+	var totalFPS, minFPS, maxFPS float64
+	minFPS = scenarioBenchmarks[0].MinFPS
+	maxFPS = scenarioBenchmarks[0].MaxFPS
+	
+	for _, b := range scenarioBenchmarks {
+		totalFPS += b.AvgFPS
+		if b.MinFPS < minFPS {
+			minFPS = b.MinFPS
+		}
+		if b.MaxFPS > maxFPS {
+			maxFPS = b.MaxFPS
+		}
+	}
+	avgFPS := totalFPS / float64(len(scenarioBenchmarks))
+	
+	// Get screenshot from first run
+	screenshot := ""
+	for _, b := range scenarioBenchmarks {
+		if b.Screenshot != "" {
+			screenshot = b.Screenshot
+			break
+		}
+	}
+	
+	screenshotHTML := `<div class="w-full h-64 bg-gray-700 rounded-lg flex items-center justify-center">
+                    <span class="text-gray-500">No screenshot</span>
+                </div>`
+	if screenshot != "" {
+		screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
+                     alt="Benchmark screenshot" 
+                     class="w-full h-64 object-cover rounded-lg">`, screenshot)
+	}
+	
+	// Sort commits by timestamp (newest first)
+	var sortedCommits []string
+	for commit := range commitGroups {
+		sortedCommits = append(sortedCommits, commit)
+	}
+	
+	// Sort by first benchmark timestamp in each commit group
+	for i := 0; i < len(sortedCommits)-1; i++ {
+		for j := i + 1; j < len(sortedCommits); j++ {
+			if commitGroups[sortedCommits[i]][0].Timestamp < commitGroups[sortedCommits[j]][0].Timestamp {
+				sortedCommits[i], sortedCommits[j] = sortedCommits[j], sortedCommits[i]
+			}
+		}
+	}
+	
+	html := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>%s (LOD: %s) - Aggregated Results</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <div class="mb-8">
+            <div class="flex justify-between items-start mb-4">
+                <a href="../index.html" class="text-blue-400 hover:text-blue-300">← Aggregated View</a>
+                <div class="flex gap-2">
+                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">All Commits</a>
+                </div>
+            </div>
+            <h1 class="text-4xl font-bold mb-2">%s</h1>
+            <p class="text-xl text-gray-400">LOD: %s | %d total runs across %d commits</p>
+        </div>
+        
+        <div class="bg-gray-800 rounded-lg p-4 mb-6">
+            <h3 class="text-lg font-semibold mb-2">How to reproduce this benchmark:</h3>
+            <code class="text-sm text-green-400 block bg-gray-900 p-3 rounded">cargo run --release -- --benchmark --scenario %s --lod %s --duration 3</code>
+        </div>
+        
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+            <div>
+                %s
+            </div>
+            <div class="bg-gray-800 rounded-lg p-6">
+                <h3 class="text-xl font-semibold mb-4">Aggregate Statistics</h3>
+                <div class="grid grid-cols-3 gap-4">
+                    <div>
+                        <div class="text-3xl font-bold text-green-400">%.1f</div>
+                        <div class="text-sm text-gray-500">Avg FPS</div>
+                    </div>
+                    <div>
+                        <div class="text-2xl font-semibold text-yellow-400">%.1f</div>
+                        <div class="text-sm text-gray-500">Min FPS</div>
+                    </div>
+                    <div>
+                        <div class="text-2xl font-semibold text-blue-400">%.1f</div>
+                        <div class="text-sm text-gray-500">Max FPS</div>
+                    </div>
+                </div>
+                <div class="mt-4 pt-4 border-t border-gray-700">
+                    <div class="text-sm text-gray-400">
+                        <p>Total Runs: %d</p>
+                        <p>Unique Commits: %d</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="mb-8">
+            <h2 class="text-2xl font-bold mb-4">Performance Over Time</h2>
+            <div class="bg-gray-800 rounded-lg p-6">
+                <canvas id="timeSeriesChart" width="400" height="200"></canvas>
+            </div>
+        </div>
+        
+        <div>
+            <h2 class="text-2xl font-bold mb-4">Runs by Commit</h2>
+            <div class="space-y-4">`, scenario, lod, scenario, lod, len(scenarioBenchmarks), len(commitGroups),
+		scenario, lod, screenshotHTML, avgFPS, minFPS, maxFPS, len(scenarioBenchmarks), len(commitGroups))
+	
+	// Add commit groups
+	for _, commit := range sortedCommits {
+		runs := commitGroups[commit]
+		shortCommit := commit
+		if len(shortCommit) > 7 {
+			shortCommit = shortCommit[:7]
+		}
+		
+		timestamp := time.Unix(runs[0].Timestamp, 0).Format("2006-01-02 15:04:05")
+		
+		html += fmt.Sprintf(`
+                <div class="bg-gray-800 rounded-lg p-6">
+                    <div class="flex justify-between items-start mb-4">
+                        <div>
+                            <a href="commit_%s.html" class="font-mono text-lg text-blue-400 hover:text-blue-300">%s</a>
+                            <p class="text-sm text-gray-400 mt-1">%s | %d run(s)</p>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-2xl font-bold">%.1f FPS</div>
+                            <div class="text-sm text-gray-500">average</div>
+                        </div>
+                    </div>`, commit, shortCommit, timestamp, len(runs), runs[0].AvgFPS)
+		
+		// Add individual runs if more than one
+		if len(runs) > 1 {
+			html += `<div class="mt-4 pt-4 border-t border-gray-700">
+                        <p class="text-sm text-gray-400 mb-2">Individual runs:</p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">`
+			
+			for i, run := range runs {
+				runTime := time.Unix(run.Timestamp, 0).Format("15:04:05")
+				html += fmt.Sprintf(`
+                            <div class="text-sm">
+                                <span class="text-gray-500">Run %d:</span>
+                                <span class="text-gray-300">%.1f FPS</span>
+                                <span class="text-gray-600">(%s)</span>
+                            </div>`, i+1, run.AvgFPS, runTime)
+			}
+			
+			html += `</div>
+                    </div>`
+		}
+		
+		html += `</div>`
+	}
+	
+	html += `
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // Prepare time series data
+        const timeSeriesData = [`
+	
+	// Add time series data
+	for _, b := range scenarioBenchmarks {
+		html += fmt.Sprintf(`{
+            timestamp: %d,
+            avgFPS: %.2f,
+            commit: '%s'
+        },`, b.Timestamp, b.AvgFPS, b.Commit[:7])
+	}
+	
+	html += `];
+        
+        // Create time series chart
+        if (timeSeriesData.length > 0) {
+            const ctx = document.getElementById('timeSeriesChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: timeSeriesData.map(d => new Date(d.timestamp * 1000).toLocaleString()),
+                    datasets: [{
+                        label: 'Average FPS',
+                        data: timeSeriesData.map(d => d.avgFPS),
+                        borderColor: 'rgb(34, 197, 94)',
+                        backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                        tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            labels: { color: 'rgb(156, 163, 175)' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                afterLabel: function(context) {
+                                    return 'Commit: ' + timeSeriesData[context.dataIndex].commit;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgba(107, 114, 128, 0.3)' }
+                        },
+                        x: {
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgba(107, 114, 128, 0.3)' }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>`
+	
+	return html
+}
+
 func generateStaticSite(db *sql.DB, outputDir string) error {
 	// Create output directory
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
@@ -1054,13 +1698,47 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 	commits := groupByCommit(benchmarks)
 	fmt.Printf("Found %d unique commits\n", len(commits))
 	
-	// Generate overview.html (all commits view)
+	// Generate source-based grouping view (the real stats)
+	sourceGroups := groupBySourceAndScenario(benchmarks)
+	fmt.Printf("Found %d unique source+scenario combinations\n", len(sourceGroups))
+	
+	// Generate overview.html (all commits view - original hierarchy)
 	overviewHTML := generateIndexHTML(commits)
 	overviewPath := filepath.Join(outputDir, "overview.html")
 	if err := os.WriteFile(overviewPath, []byte(overviewHTML), 0644); err != nil {
 		return fmt.Errorf("failed to write overview.html: %v", err)
 	}
-	fmt.Printf("Generated %s\n", overviewPath)
+	fmt.Printf("Generated %s (all commits view)\n", overviewPath)
+	
+	// Filter for current source code only
+	var currentSourceGroups []SourceCodeGroup
+	latestSourceHash := ""
+	if len(sourceGroups) > 0 {
+		// Get the most recent source hash (from most recent benchmark)
+		var mostRecentTime int64
+		for _, g := range sourceGroups {
+			for _, run := range g.Runs {
+				if run.Timestamp > mostRecentTime {
+					mostRecentTime = run.Timestamp
+					latestSourceHash = g.SourceHash
+				}
+			}
+		}
+		
+		// Get all groups for this source hash
+		for _, g := range sourceGroups {
+			if g.SourceHash == latestSourceHash {
+				currentSourceGroups = append(currentSourceGroups, g)
+			}
+		}
+	}
+	
+	// Generate the source-based view for index.html
+	sourceBasedHTML := ""
+	if len(currentSourceGroups) > 0 {
+		sourceBasedHTML = generateSourceGroupHTMLWithPaths(currentSourceGroups, true) // true because this will be at root
+		fmt.Printf("Generated source-based view with %d scenarios for latest source hash\n", len(currentSourceGroups))
+	}
 	
 	// Note: commits are already sorted by timestamp (newest first)
 	
@@ -1106,22 +1784,45 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 		}
 	}
 	
-	// Write the latest commit as index.html with adjusted paths
-	if latestCommitHTML != "" {
+	// Generate aggregated scenario pages (for clicking from aggregated view)
+	uniqueScenarios := make(map[string]bool)
+	for _, g := range sourceGroups {
+		key := fmt.Sprintf("%s_%s", g.Scenario, g.LOD)
+		if !uniqueScenarios[key] {
+			uniqueScenarios[key] = true
+			
+			scenarioHTML := generateAggregatedScenarioHTML(g.Scenario, g.LOD, benchmarks)
+			if scenarioHTML != "" {
+				filename := fmt.Sprintf("aggregated_%s_%s.html", g.Scenario, g.LOD)
+				scenarioPath := filepath.Join(outputDir, filename)
+				if err := os.WriteFile(scenarioPath, []byte(scenarioHTML), 0644); err != nil {
+					return fmt.Errorf("failed to write aggregated scenario page: %v", err)
+				}
+				fmt.Printf("Generated aggregated scenario page: %s\n", filename)
+			}
+		}
+	}
+	
+	// Write the source-based view as index.html (or fall back to latest commit if no source view)
+	htmlToUse := sourceBasedHTML
+	if htmlToUse == "" {
+		htmlToUse = latestCommitHTML
+	}
+	
+	if htmlToUse != "" {
 		indexPath := filepath.Join(outputDir, "index.html")
-		if err := os.WriteFile(indexPath, []byte(latestCommitHTML), 0644); err != nil {
+		if err := os.WriteFile(indexPath, []byte(htmlToUse), 0644); err != nil {
 			return fmt.Errorf("failed to write index.html: %v", err)
 		}
-		fmt.Printf("Generated %s (latest commit view)\n", indexPath)
+		fmt.Printf("Generated %s (source-based view with true run counts)\n", indexPath)
 		
 		// Adjust paths for root level index.html
-		rootHTML := latestCommitHTML
+		rootHTML := htmlToUse
 		// Fix scenario links to point into benchmark-static
 		rootHTML = strings.ReplaceAll(rootHTML, `href="scenario_`, `href="benchmark-static/scenario_`)
 		// Fix commit links
 		rootHTML = strings.ReplaceAll(rootHTML, `href="commit_`, `href="benchmark-static/commit_`)
-		// Fix overview link
-		rootHTML = strings.ReplaceAll(rootHTML, `href="overview.html"`, `href="benchmark-static/overview.html"`)
+		// Note: overview link is already correct from generateSourceGroupHTMLWithPaths when isRoot=true
 		// Fix index link (self-reference stays at root)
 		rootHTML = strings.ReplaceAll(rootHTML, `href="benchmark-static/index.html"`, `href="index.html"`)
 		
