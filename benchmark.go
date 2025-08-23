@@ -26,6 +26,7 @@ type Benchmark struct {
 	LOD        string    `json:"lod"`
 	CameraPos  CameraPos `json:"cameraPos"`
 	Screenshot string    `json:"screenshot"`
+	TimeSeries []float64 `json:"timeSeries"`
 }
 
 type CameraPos struct {
@@ -35,15 +36,16 @@ type CameraPos struct {
 }
 
 type ScenarioGroup struct {
-	Scenario   string      `json:"scenario"`
-	LOD        string      `json:"lod"`
-	AvgFPS     float64     `json:"avgFPS"`
-	MinFPS     float64     `json:"minFPS"`
-	MaxFPS     float64     `json:"maxFPS"`
-	FrameTime  float64     `json:"frameTime"`
-	RunCount   int         `json:"runCount"`
-	Screenshot string      `json:"screenshot"`
-	Runs       []Benchmark `json:"runs"`
+	Scenario      string      `json:"scenario"`
+	LOD           string      `json:"lod"`
+	AvgFPS        float64     `json:"avgFPS"`
+	MinFPS        float64     `json:"minFPS"`
+	MaxFPS        float64     `json:"maxFPS"`
+	FrameTime     float64     `json:"frameTime"`
+	RunCount      int         `json:"runCount"`
+	Screenshot    string      `json:"screenshot"`
+	Runs          []Benchmark `json:"runs"`
+	AvgTimeSeries []float64   `json:"avgTimeSeries"`
 }
 
 type CommitSummary struct {
@@ -89,7 +91,8 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 			camera_pos_x,
 			camera_pos_y,
 			camera_pos_z,
-			screenshot_data
+			screenshot_data,
+			COALESCE(fps_time_series, '[]') as fps_time_series
 		FROM benchmark_results 
 		ORDER BY timestamp DESC
 	`
@@ -104,6 +107,7 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 	for rows.Next() {
 		var b Benchmark
 		var screenshotData []byte
+		var timeSeriesJSON string
 		
 		err := rows.Scan(
 			&b.Scenario,
@@ -118,6 +122,7 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 			&b.CameraPos.Y,
 			&b.CameraPos.Z,
 			&screenshotData,
+			&timeSeriesJSON,
 		)
 		if err != nil {
 			log.Printf("Error scanning row: %v", err)
@@ -126,6 +131,11 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		
 		if len(screenshotData) > 0 {
 			b.Screenshot = base64.StdEncoding.EncodeToString(screenshotData)
+		}
+		
+		// Parse time series JSON
+		if timeSeriesJSON != "" && timeSeriesJSON != "[]" {
+			json.Unmarshal([]byte(timeSeriesJSON), &b.TimeSeries)
 		}
 		
 		benchmarks = append(benchmarks, b)
@@ -168,6 +178,38 @@ func groupByScenario(benchmarks []Benchmark) []ScenarioGroup {
 		// Use first available screenshot
 		if group.Screenshot == "" && b.Screenshot != "" {
 			group.Screenshot = b.Screenshot
+		}
+	}
+	
+	// Calculate averaged time series for each group
+	for _, g := range groupMap {
+		if len(g.Runs) > 0 {
+			// Find max length of time series
+			maxLen := 0
+			for _, run := range g.Runs {
+				if len(run.TimeSeries) > maxLen {
+					maxLen = len(run.TimeSeries)
+				}
+			}
+			
+			// Average the time series
+			if maxLen > 0 {
+				g.AvgTimeSeries = make([]float64, maxLen)
+				counts := make([]int, maxLen)
+				
+				for _, run := range g.Runs {
+					for i, fps := range run.TimeSeries {
+						g.AvgTimeSeries[i] += fps
+						counts[i]++
+					}
+				}
+				
+				for i := range g.AvgTimeSeries {
+					if counts[i] > 0 {
+						g.AvgTimeSeries[i] /= float64(counts[i])
+					}
+				}
+			}
 		}
 	}
 	
@@ -425,9 +467,14 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
 	html += fmt.Sprintf(`
         </div>
         
-        <div class="bg-gray-800 p-6 rounded-lg">
+        <div class="bg-gray-800 p-6 rounded-lg mb-6">
             <h2 class="text-xl font-semibold mb-4">Performance Comparison</h2>
             <canvas id="fpsChart"></canvas>
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl font-semibold mb-4">FPS Time Series (Averaged per Scenario)</h2>
+            <canvas id="avgTimeSeriesChart"></canvas>
         </div>
     </div>
     
@@ -519,6 +566,76 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
             },
             plugins: [errorBars]
         });
+        
+        // Averaged Time Series Chart
+        const avgTimeSeriesCtx = document.getElementById('avgTimeSeriesChart').getContext('2d');
+        
+        const avgTimeSeriesDatasets = scenarios
+            .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
+            .map((scenario, idx) => ({
+                label: scenario.scenario + '-' + scenario.lod,
+                data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
+                borderColor: [
+                    'rgb(34, 197, 94)',
+                    'rgb(59, 130, 246)',
+                    'rgb(239, 68, 68)',
+                    'rgb(251, 191, 36)',
+                    'rgb(168, 85, 247)'
+                ][idx % 5],
+                backgroundColor: 'transparent',
+                borderWidth: 2,
+                pointRadius: 0,
+                tension: 0.1
+            }));
+        
+        if (avgTimeSeriesDatasets.length > 0) {
+            new Chart(avgTimeSeriesCtx, {
+                type: 'line',
+                data: { datasets: avgTimeSeriesDatasets },
+                options: {
+                    responsive: true,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: {
+                            labels: { color: 'rgb(209, 213, 219)' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: (items) => 'Time: ' + items[0].parsed.x.toFixed(1) + 's',
+                                label: (item) => item.dataset.label + ': ' + item.parsed.y.toFixed(1) + ' FPS'
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'FPS',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        }
+                    }
+                }
+            });
+        } else {
+            document.getElementById('avgTimeSeriesChart').parentElement.innerHTML += 
+                '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+        }
     </script>
 </body>
 </html>`, string(scenariosJSON))
@@ -664,9 +781,14 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
 	html += fmt.Sprintf(`
         </div>
         
-        <div class="bg-gray-800 p-6 rounded-lg">
+        <div class="bg-gray-800 p-6 rounded-lg mb-6">
             <h2 class="text-xl font-semibold mb-4">Run-to-Run Performance</h2>
             <canvas id="runChart"></canvas>
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl font-semibold mb-4">FPS Time Series (Per Run)</h2>
+            <canvas id="timeSeriesChart"></canvas>
         </div>
     </div>
     
@@ -717,6 +839,78 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                 }
             }
         });
+        
+        // Time Series Chart
+        const timeSeriesCtx = document.getElementById('timeSeriesChart').getContext('2d');
+        
+        // Prepare time series data
+        const timeSeriesDatasets = runs.map((run, idx) => {
+            const data = run.timeSeries || [];
+            return {
+                label: 'Run #' + (idx + 1),
+                data: data.map((fps, i) => ({ x: i * 0.1, y: fps })), // Assuming 10Hz sampling
+                borderColor: [
+                    'rgb(34, 197, 94)',
+                    'rgb(59, 130, 246)',
+                    'rgb(239, 68, 68)',
+                    'rgb(251, 191, 36)',
+                    'rgb(168, 85, 247)'
+                ][idx % 5],
+                backgroundColor: 'transparent',
+                borderWidth: 2,
+                pointRadius: 0,
+                tension: 0.1
+            };
+        }).filter(ds => ds.data.length > 0);
+        
+        if (timeSeriesDatasets.length > 0) {
+            new Chart(timeSeriesCtx, {
+                type: 'line',
+                data: { datasets: timeSeriesDatasets },
+                options: {
+                    responsive: true,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: {
+                            labels: { color: 'rgb(209, 213, 219)' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: (items) => 'Time: ' + items[0].parsed.x.toFixed(1) + 's',
+                                label: (item) => item.dataset.label + ': ' + item.parsed.y.toFixed(1) + ' FPS'
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'FPS',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        }
+                    }
+                }
+            });
+        } else {
+            document.getElementById('timeSeriesChart').parentElement.innerHTML += 
+                '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+        }
     </script>
 </body>
 </html>`, string(runsJSON))

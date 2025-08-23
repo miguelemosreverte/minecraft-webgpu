@@ -1379,13 +1379,21 @@ impl State {
             return;
         }
         
+        // Convert frame times to FPS values for time series (sample every 10 frames for reasonable size)
+        let sample_rate = 10; // Sample every 10th frame
+        let fps_time_series: Vec<f32> = self.benchmark_frames.iter()
+            .step_by(sample_rate)
+            .map(|frame_time| if *frame_time > 0.0 { 1000.0 / frame_time } else { 0.0 })
+            .collect();
+        let fps_json = serde_json::to_string(&fps_time_series).unwrap_or_else(|_| "[]".to_string());
+        
         // Insert benchmark result
         let insert = r#"
             INSERT INTO benchmark_results (
                 scenario, commit_hash, timestamp, avg_fps, min_fps, max_fps,
                 frame_time_ms, total_frames, camera_pos_x, camera_pos_y, camera_pos_z,
-                camera_yaw, camera_pitch, screenshot_path, screenshot_data, render_mode, lod_level
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                camera_yaw, camera_pitch, screenshot_path, screenshot_data, render_mode, lod_level, fps_time_series
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
         "#;
         
         if let Err(e) = conn.execute(
@@ -1407,7 +1415,8 @@ impl State {
                 result.screenshot_path,
                 self.benchmark_screenshot.as_ref().map(|v| v.as_slice()),
                 result.render_mode,
-                result.lod_level
+                result.lod_level,
+                fps_json
             ],
         ) {
             log::error!("Failed to insert benchmark result: {}", e);
