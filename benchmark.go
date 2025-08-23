@@ -283,8 +283,17 @@ func generateIndexHTML(commits []CommitSummary) string {
 <body class="bg-gray-900 text-gray-100">
     <div class="container mx-auto px-4 py-8 max-w-7xl">
         <div class="mb-8">
-            <h1 class="text-4xl font-bold mb-2">Performance Dashboard</h1>
-            <p class="text-gray-400">Voxel Engine Benchmark Results</p>
+            <div class="flex justify-between items-start">
+                <div>
+                    <h1 class="text-4xl font-bold mb-2">Performance Dashboard</h1>
+                    <p class="text-gray-400">Voxel Engine Benchmark Results - All Commits</p>
+                </div>
+                <div class="flex gap-2">
+                    <a href="index.html" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition-colors">
+                        Latest Commit
+                    </a>
+                </div>
+            </div>
         </div>
         
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -383,7 +392,13 @@ func generateCommitHTML(commit string, benchmarks []Benchmark) string {
 <body class="bg-gray-900 text-gray-100">
     <div class="container mx-auto px-4 py-8 max-w-7xl">
         <div class="mb-8">
-            <a href="index.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Overview</a>
+            <div class="flex justify-between items-start mb-4">
+                <a href="overview.html" class="text-blue-400 hover:text-blue-300">← All Commits</a>
+                <div class="flex gap-2">
+                    <a href="index.html" class="text-blue-400 hover:text-blue-300">Latest</a>
+                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">Overview</a>
+                </div>
+            </div>
             <h1 class="text-4xl font-bold mb-2">Commit Details</h1>
             <p class="font-mono text-xl text-gray-400">%s</p>
         </div>
@@ -936,18 +951,22 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 	commits := groupByCommit(benchmarks)
 	fmt.Printf("Found %d unique commits\n", len(commits))
 	
-	// Generate index.html
-	indexHTML := generateIndexHTML(commits)
-	indexPath := filepath.Join(outputDir, "index.html")
-	if err := os.WriteFile(indexPath, []byte(indexHTML), 0644); err != nil {
-		return fmt.Errorf("failed to write index.html: %v", err)
+	// Generate overview.html (all commits view)
+	overviewHTML := generateIndexHTML(commits)
+	overviewPath := filepath.Join(outputDir, "overview.html")
+	if err := os.WriteFile(overviewPath, []byte(overviewHTML), 0644); err != nil {
+		return fmt.Errorf("failed to write overview.html: %v", err)
 	}
-	fmt.Printf("Generated %s\n", indexPath)
+	fmt.Printf("Generated %s\n", overviewPath)
+	
+	// Note: commits are already sorted by timestamp (newest first)
 	
 	// Generate individual commit pages and scenario detail pages
-	for _, commit := range commits {
+	var latestCommitHTML string
+	for i, commit := range commits {
 		commitHTML := generateCommitHTML(commit.Commit, benchmarks)
 		if commitHTML != "" {
+			// Save as regular commit page
 			commitPath := filepath.Join(outputDir, fmt.Sprintf("commit_%s.html", commit.Commit))
 			if err := os.WriteFile(commitPath, []byte(commitHTML), 0644); err != nil {
 				return fmt.Errorf("failed to write commit page: %v", err)
@@ -957,6 +976,11 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 				shortCommit = shortCommit[:7]
 			}
 			fmt.Printf("Generated page for commit %s\n", shortCommit)
+			
+			// Save the latest commit HTML for index
+			if i == 0 {
+				latestCommitHTML = commitHTML
+			}
 			
 			// Generate scenario detail pages for this commit
 			var commitBenchmarks []Benchmark
@@ -979,6 +1003,34 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 		}
 	}
 	
+	// Write the latest commit as index.html
+	if latestCommitHTML != "" {
+		indexPath := filepath.Join(outputDir, "index.html")
+		if err := os.WriteFile(indexPath, []byte(latestCommitHTML), 0644); err != nil {
+			return fmt.Errorf("failed to write index.html: %v", err)
+		}
+		fmt.Printf("Generated %s (latest commit view)\n", indexPath)
+		
+		// Backup existing root index.html and copy new one
+		rootIndex := "index.html"
+		if _, err := os.Stat(rootIndex); err == nil {
+			// Backup existing index.html
+			backupPath := "index.html.backup"
+			os.Rename(rootIndex, backupPath)
+			fmt.Printf("Backed up existing index.html to %s\n", backupPath)
+		}
+		
+		// Copy the new index.html to root
+		input, err := os.ReadFile(indexPath)
+		if err != nil {
+			return fmt.Errorf("failed to read generated index: %v", err)
+		}
+		if err := os.WriteFile(rootIndex, input, 0644); err != nil {
+			return fmt.Errorf("failed to write root index: %v", err)
+		}
+		fmt.Printf("📊 Dashboard available at: %s (shows latest commit)\n", rootIndex)
+	}
+	
 	return nil
 }
 
@@ -988,16 +1040,54 @@ func printUsage() {
 	fmt.Println("Options:")
 	fmt.Println("  -run              Run benchmarks")
 	fmt.Println("  -generate         Generate static HTML site from database")
-	fmt.Println("  -all              Run benchmarks and generate site")
+	fmt.Println("  -all              Run benchmarks and generate site (auto-commits)")
 	fmt.Println("  -scenario string  Benchmark scenario (chunk-near, chunk-far, sdf)")
 	fmt.Println("  -lod string       LOD level (near, far)")
 	fmt.Println("  -duration int     Benchmark duration in seconds (default 3)")
 	fmt.Println("  -output string    Output directory for static site (default 'benchmark-static')")
+	fmt.Println("  -no-commit        Skip auto-commit before benchmarking")
 	fmt.Println()
 	fmt.Println("Examples:")
 	fmt.Println("  go run benchmark.go -all                    # Run all benchmarks and generate site")
 	fmt.Println("  go run benchmark.go -run -scenario sdf      # Run SDF benchmark")
 	fmt.Println("  go run benchmark.go -generate               # Generate static site only")
+	fmt.Println()
+	fmt.Println("Notes:")
+	fmt.Println("  - Running benchmarks auto-commits with 'wip:' prefix unless -no-commit is used")
+	fmt.Println("  - The root index.html shows the latest commit's benchmarks")
+	fmt.Println("  - overview.html shows all commits")
+}
+
+func autoCommit() error {
+	// Check if there are uncommitted changes
+	cmd := exec.Command("git", "diff", "--quiet")
+	if err := cmd.Run(); err == nil {
+		// No changes to commit
+		return nil
+	}
+	
+	// Get current timestamp for unique commit message
+	timestamp := time.Now().Format("20060102-150405")
+	commitMsg := fmt.Sprintf("wip: benchmark run %s", timestamp)
+	
+	fmt.Println("📝 Auto-committing current changes...")
+	
+	// Stage all changes
+	cmd = exec.Command("git", "add", "-A")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to stage changes: %v", err)
+	}
+	
+	// Commit with wip tag
+	cmd = exec.Command("git", "commit", "-m", commitMsg)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to commit: %v", err)
+	}
+	
+	fmt.Printf("✅ Committed as: %s\n", commitMsg)
+	return nil
 }
 
 func main() {
@@ -1009,6 +1099,7 @@ func main() {
 		lod           = flag.String("lod", "", "LOD level")
 		duration      = flag.Int("duration", 3, "Benchmark duration in seconds")
 		outputDir     = flag.String("output", "benchmark-static", "Output directory for static site")
+		noCommit      = flag.Bool("no-commit", false, "Skip auto-commit")
 		help          = flag.Bool("help", false, "Show usage")
 	)
 	
@@ -1017,6 +1108,14 @@ func main() {
 	if *help || (!*runBenchmarks && !*generateSite && !*runAll) {
 		printUsage()
 		return
+	}
+	
+	// Auto-commit unless disabled
+	if (*runBenchmarks || *runAll) && !*noCommit {
+		if err := autoCommit(); err != nil {
+			log.Printf("Warning: Auto-commit failed: %v", err)
+			// Continue anyway - user might have already committed
+		}
 	}
 	
 	// Build the project first if running benchmarks
@@ -1073,6 +1172,8 @@ func main() {
 		}
 		
 		fmt.Printf("\n✅ Static site generated in '%s' directory\n", *outputDir)
-		fmt.Printf("📊 Open %s/index.html to view the dashboard\n", *outputDir)
+		fmt.Printf("📊 Dashboard available at:\n")
+		fmt.Printf("   - index.html (latest commit)\n")
+		fmt.Printf("   - %s/overview.html (all commits)\n", *outputDir)
 	}
 }
