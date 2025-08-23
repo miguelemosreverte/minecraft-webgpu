@@ -1,8 +1,9 @@
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 use cgmath::{Point3, Vector3, InnerSpace};
+use clap::{Parser, ValueEnum};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, Duration};
 use std::fs::File;
 use std::io::Write;
 use wgpu::util::DeviceExt;
@@ -13,6 +14,93 @@ use winit::{
     window::{Window, WindowBuilder},
 };
 use image::{ImageBuffer, Rgba};
+use rusqlite::{Connection, params};
+use std::process::Command;
+
+/// Command line arguments for the voxel engine
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct Args {
+    /// Run in benchmark mode with specific scenario
+    #[arg(short, long)]
+    benchmark: bool,
+    
+    /// Scenario to run (if in benchmark mode)
+    #[arg(short, long, value_enum)]
+    scenario: Option<Scenario>,
+    
+    /// Duration to run each scenario in seconds
+    #[arg(short, long, default_value = "10")]
+    duration: u64,
+    
+    /// Override render mode (0=normal, 1=debug, etc)
+    #[arg(short, long)]
+    render_mode: Option<f32>,
+    
+    /// Force specific LOD level
+    #[arg(short, long, value_enum)]
+    lod: Option<LODLevel>,
+    
+    /// Camera position override (x,y,z)
+    #[arg(short, long, num_args = 3, value_delimiter = ',')]
+    camera_pos: Option<Vec<f32>>,
+    
+    /// Camera rotation override (yaw,pitch) in degrees
+    #[arg(short = 'r', long, num_args = 2, value_delimiter = ',')]
+    camera_rot: Option<Vec<f32>>,
+    
+    /// Take screenshot after N frames
+    #[arg(long)]
+    screenshot_frame: Option<u64>,
+    
+    /// Output path for benchmark results
+    #[arg(short, long, default_value = "perfmon.db")]
+    output: String,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Scenario {
+    /// Single chunk with near LOD
+    ChunkNear,
+    /// Single chunk with far LOD  
+    ChunkFar,
+    /// Sign distance field rendering
+    SDF,
+    /// Multiple chunks with mixed LODs
+    MultiChunk,
+    /// Stress test with maximum chunks
+    StressTest,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LODLevel {
+    /// High detail (near)
+    Near,
+    /// Medium detail
+    Medium,
+    /// Low detail (far)
+    Far,
+    /// Automatic based on distance
+    Auto,
+}
+
+/// Benchmark results for a scenario
+#[derive(Debug)]
+struct BenchmarkResult {
+    scenario: String,
+    commit_hash: String,
+    timestamp: i64,
+    avg_fps: f32,
+    min_fps: f32,
+    max_fps: f32,
+    frame_time_ms: f32,
+    total_frames: u64,
+    camera_pos: [f32; 3],
+    camera_rot: [f32; 2],
+    screenshot_path: Option<String>,
+    render_mode: f32,
+    lod_level: String,
+}
 
 // Uniform buffer structure matching WGSL
 #[repr(C)]
@@ -27,7 +115,8 @@ struct Uniforms {
     render_mode: f32,
     aa_mode: f32,
     chunk_grid_size: f32,
-    padding: [f32; 2],
+    lod_level: f32,  // 0=far, 1=near, 2=detail
+    padding: [f32; 1],
 }
 
 // Performance statistics structure
@@ -44,6 +133,13 @@ struct PerformanceStats {
     shading_time_us: u32,
 }
 
+// LOD system structures
+struct LODTextures {
+    near_sdf: wgpu::Texture,       // 256x256x256 - High detail for close-up
+    far_sdf: wgpu::Texture,         // 64x64x64 - Low detail for distance
+    detail_sdf: wgpu::Texture,      // 512x512x512 - Ultra-high for 90-degree corners
+}
+
 struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -58,6 +154,7 @@ struct State {
     sdf_texture: wgpu::Texture,
     voxel_texture: wgpu::Texture,
     sdf_sampler: wgpu::Sampler,
+    lod_textures: LODTextures,
     
     // Camera state
     camera_pos: Point3<f32>,
@@ -73,10 +170,23 @@ struct State {
     fps_timer: Instant,
     last_fps: f32,
     screenshot_pending: bool,
+    
+    // Benchmark mode
+    benchmark_mode: bool,
+    benchmark_start: Option<Instant>,
+    benchmark_frames: Vec<f32>,  // Frame times in ms
+    benchmark_scenario: Option<Scenario>,
+    benchmark_duration: Duration,
+    screenshot_frame: Option<u64>,
+    benchmark_screenshot: Option<Vec<u8>>,  // Store screenshot data for benchmark
+    
+    // LOD control
+    forced_lod: Option<LODLevel>,
+    current_render_mode: f32,
 }
 
 impl State {
-    async fn new(window: Arc<Window>) -> Result<Self> {
+    async fn new(window: Arc<Window>, args: &Args) -> Result<Self> {
         let size = window.inner_size();
         
         // Create instance
@@ -146,7 +256,8 @@ impl State {
             render_mode: 0.0, // SDF mode
             aa_mode: 0.0,
             chunk_grid_size: 5.0,
-            padding: [0.0, 0.0],
+            lod_level: 1.0, // Default to near LOD
+            padding: [0.0],
         };
         
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -155,21 +266,33 @@ impl State {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         
-        // Create SDF texture (256x256x256)
-        let sdf_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("SDF Texture"),
-            size: wgpu::Extent3d {
-                width: 256,
-                height: 256,
-                depth_or_array_layers: 256,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        // Helper to create SDF textures
+        let create_sdf_texture = |device: &wgpu::Device, size: u32, label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: size,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        
+        // Create main SDF texture
+        let sdf_texture = create_sdf_texture(&device, 256, "Main SDF Texture");
+        
+        // Create LOD textures
+        let lod_textures = LODTextures {
+            near_sdf: create_sdf_texture(&device, 256, "Near SDF Texture"),
+            far_sdf: create_sdf_texture(&device, 64, "Far SDF Texture"),
+            detail_sdf: create_sdf_texture(&device, 512, "Detail SDF Texture"),
+        };
         
         // Create voxel texture (256x256x256)
         let voxel_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -320,7 +443,9 @@ impl State {
         });
         
         // Initialize SDF data with test sphere
+        // Initialize all SDF textures
         Self::initialize_sdf_data(&device, &queue, &sdf_texture);
+        Self::initialize_lod_textures(&device, &queue, &lod_textures);
         
         // Calculate camera position - 20 units above terrain at chosen x,z
         // Start near a floating island for more interesting view
@@ -345,9 +470,22 @@ impl State {
             sdf_texture,
             voxel_texture,
             sdf_sampler,
-            camera_pos: Point3::new(31.1, 114.0, 99.1),
-            camera_yaw: 3.654, // 209.19 degrees in radians
-            camera_pitch: 1.166, // 66.81 degrees in radians (looking up steeply)
+            lod_textures,
+            camera_pos: if let Some(pos) = &args.camera_pos {
+                Point3::new(pos[0], pos[1], pos[2])
+            } else {
+                Point3::new(31.1, 114.0, 99.1)
+            },
+            camera_yaw: if let Some(rot) = &args.camera_rot {
+                rot[0].to_radians()
+            } else {
+                3.654 // 209.19 degrees in radians
+            },
+            camera_pitch: if let Some(rot) = &args.camera_rot {
+                rot[1].to_radians()
+            } else {
+                1.166 // 66.81 degrees in radians (looking up steeply)
+            },
             camera_velocity: Vector3::new(0.0, 0.0, 0.0),
             mouse_captured: false,
             mouse_delta: (0.0, 0.0),
@@ -356,6 +494,15 @@ impl State {
             fps_timer: Instant::now(),
             last_fps: 0.0,
             screenshot_pending: false,
+            benchmark_mode: args.benchmark,
+            benchmark_start: None,
+            benchmark_frames: Vec::new(),
+            benchmark_scenario: args.scenario,
+            benchmark_duration: Duration::from_secs(args.duration),
+            screenshot_frame: args.screenshot_frame,
+            benchmark_screenshot: None,
+            forced_lod: args.lod,
+            current_render_mode: args.render_mode.unwrap_or(0.0),
         })
     }
     
@@ -367,58 +514,81 @@ impl State {
             2.0 * (x * 0.2 + z * 0.15).sin()
     }
     
-    fn initialize_sdf_data(_device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
-        const SIZE: usize = 256;
+    fn generate_sdf_at_resolution(size: usize, detail_level: &str) -> Vec<f32> {
         const VOXEL_SIZE: f32 = 1.0;
+        let scale = 256.0 / size as f32; // Scale factor relative to world size
         
-        // Helper function for 3D distance
-        fn vec3_length(x: f32, y: f32, z: f32) -> f32 {
-            (x * x + y * y + z * z).sqrt()
-        }
+        let mut data = vec![100.0f32; size * size * size];
         
-        // Use voxel-aligned SDF for blocky Minecraft-like terrain
-        let mut data = vec![100.0f32; SIZE * SIZE * SIZE];
+        log::info!("Generating {} SDF at {}x{}x{}...", detail_level, size, size, size);
         
-        log::info!("Generating voxel-based SDF terrain...");
-        
-        for z in 0..SIZE {
-            for y in 0..SIZE {
-                for x in 0..SIZE {
-                    let idx = x + y * SIZE + z * SIZE * SIZE;
-                    let world_x = x as f32;
-                    let world_y = y as f32;
-                    let world_z = z as f32;
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
+                    let idx = x + y * size + z * size * size;
                     
-                    // Get terrain height at this x,z position
+                    // Scale coordinates to world space
+                    let world_x = (x as f32) * scale;
+                    let world_y = (y as f32) * scale;
+                    let world_z = (z as f32) * scale;
+                    
+                    // Get terrain height at this position
                     let height = Self::get_terrain_height(world_x, world_z);
-                    
-                    // Create voxel-aligned SDF
-                    // We want blocky terrain, so we quantize to voxel boundaries
                     let voxel_height = height.floor();
                     
-                    // Simple voxel SDF with sharp transitions
-                    let voxel_y = voxel_height.floor();
-                    
-                    if world_y < voxel_y - 0.5 {
-                        // Deep inside terrain - negative distance
-                        data[idx] = -0.5;
-                    } else if world_y < voxel_y {
-                        // Near top surface of voxel
-                        let dist = world_y - voxel_y;
-                        data[idx] = dist;
-                    } else if world_y < voxel_y + 0.01 {
-                        // Right at the surface - very small positive distance
-                        data[idx] = 0.001;
+                    // For detail LOD, use precise box SDF for sharp 90-degree corners
+                    if detail_level == "detail" {
+                        // Box SDF: distance to axis-aligned box
+                        // Each voxel is a 1x1x1 box centered at (x.5, height.5, z.5)
+                        let voxel_x = world_x.floor();
+                        let voxel_z = world_z.floor();
+                        
+                        // Distance to the voxel column's box
+                        let box_center_x = voxel_x + 0.5;
+                        let box_center_y = voxel_height + 0.5;
+                        let box_center_z = voxel_z + 0.5;
+                        
+                        // Compute box SDF
+                        let dx = (world_x - box_center_x).abs() - 0.5;
+                        let dy = (world_y - box_center_y).abs() - 0.5;
+                        let dz = (world_z - box_center_z).abs() - 0.5;
+                        
+                        // Outside distance
+                        let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2) + dz.max(0.0).powi(2)).sqrt();
+                        // Inside distance
+                        let inside = dx.max(dy).max(dz).min(0.0);
+                        
+                        // If we're at or below the terrain height, we have a solid voxel
+                        if world_y <= voxel_height + 1.0 {
+                            data[idx] = outside + inside;
+                        } else {
+                            // Above terrain
+                            data[idx] = (world_y - voxel_height - 1.0).min(5.0);
+                        }
                     } else {
-                        // Above terrain
-                        let dist = world_y - voxel_y;
-                        data[idx] = dist.min(5.0); // Cap distance for numerical stability
+                        // Standard SDF for near/far LODs
+                        if world_y < voxel_height - 0.5 {
+                            data[idx] = -0.5;
+                        } else if world_y < voxel_height {
+                            let dist = world_y - voxel_height;
+                            data[idx] = dist;
+                        } else if world_y < voxel_height + 0.01 {
+                            data[idx] = 0.001;
+                        } else {
+                            let dist = world_y - voxel_height;
+                            data[idx] = dist.min(5.0);
+                        }
                     }
                 }
             }
         }
         
-        log::info!("Generated terrain with hills and floating islands");
+        data
+    }
+    
+    fn initialize_sdf_data(_device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+        // Generate main SDF at standard resolution
+        let data = Self::generate_sdf_at_resolution(256, "main");
         
         // Upload to texture
         queue.write_texture(
@@ -431,15 +601,54 @@ impl State {
             bytemuck::cast_slice(&data),
             wgpu::ImageDataLayout {
                 offset: 0,
-                bytes_per_row: Some((SIZE * std::mem::size_of::<f32>()) as u32),
-                rows_per_image: Some(SIZE as u32),
+                bytes_per_row: Some((256 * std::mem::size_of::<f32>()) as u32),
+                rows_per_image: Some(256),
             },
             wgpu::Extent3d {
-                width: SIZE as u32,
-                height: SIZE as u32,
-                depth_or_array_layers: SIZE as u32,
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 256,
             },
         );
+        
+        log::info!("Initialized main SDF texture");
+    }
+    
+    fn initialize_lod_textures(_device: &wgpu::Device, queue: &wgpu::Queue, lod_textures: &LODTextures) {
+        // Generate SDF data at different resolutions
+        let detail_data = Self::generate_sdf_at_resolution(512, "detail");
+        let near_data = Self::generate_sdf_at_resolution(256, "near");
+        let far_data = Self::generate_sdf_at_resolution(64, "far");
+        
+        // Helper closure to upload data to texture
+        let mut upload_to_texture = |texture: &wgpu::Texture, data: &[f32], size: u32| {
+            queue.write_texture(
+                wgpu::ImageCopyTexture {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(data),
+                wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some((size as usize * std::mem::size_of::<f32>()) as u32),
+                    rows_per_image: Some(size),
+                },
+                wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: size,
+                },
+            );
+        };
+        
+        // Upload all LOD levels
+        upload_to_texture(&lod_textures.detail_sdf, &detail_data, 512);
+        upload_to_texture(&lod_textures.near_sdf, &near_data, 256);
+        upload_to_texture(&lod_textures.far_sdf, &far_data, 64);
+        
+        log::info!("Initialized all LOD levels");
     }
     
     fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
@@ -507,6 +716,20 @@ impl State {
             -self.camera_yaw.sin() * self.camera_pitch.sin(),
         );
         
+        // Apply LOD-based settings
+        let (render_mode, chunk_grid_size, lod_level) = match self.forced_lod {
+            Some(LODLevel::Near) => (self.current_render_mode, 4.0, 1.0),  // High detail chunks
+            Some(LODLevel::Medium) => (self.current_render_mode, 8.0, 0.5), // Medium detail
+            Some(LODLevel::Far) => (self.current_render_mode, 16.0, 0.0),  // Low detail chunks
+            Some(LODLevel::Auto) | None => {
+                // Auto LOD based on camera height/distance
+                let lod = if self.camera_pos.y > 200.0 { 0.0 } // Far LOD for high altitude
+                         else if self.camera_pos.y > 100.0 { 0.5 } // Medium LOD
+                         else { 1.0 }; // Near LOD for close-up
+                (self.current_render_mode, 5.0, lod)
+            }
+        };
+        
         let uniforms = Uniforms {
             camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z, 0.0],
             camera_mat_col0: [right.x, right.y, right.z, 0.0],
@@ -514,10 +737,11 @@ impl State {
             camera_mat_col2: [forward.x, forward.y, forward.z, 0.0],
             resolution: [self.size.width as f32, self.size.height as f32],
             time: self.frame_start.elapsed().as_secs_f32(),
-            render_mode: 0.0,
+            render_mode,
             aa_mode: 0.0,
-            chunk_grid_size: 5.0,
-            padding: [0.0, 0.0],
+            chunk_grid_size,
+            lod_level,
+            padding: [0.0],
         };
         
         self.queue.write_buffer(
@@ -714,8 +938,35 @@ impl State {
         drop(data);
         buffer.unmap();
         
-        let filename = "screenshot.png";
-        if let Err(e) = img.save(filename) {
+        // Generate filename based on scenario
+        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let scenario_name = if self.benchmark_mode {
+            match self.benchmark_scenario {
+                Some(Scenario::ChunkNear) => "chunk_near",
+                Some(Scenario::ChunkFar) => "chunk_far",
+                Some(Scenario::SDF) => "sdf",
+                Some(Scenario::MultiChunk) => "multi_chunk",
+                Some(Scenario::StressTest) => "stress_test",
+                None => "benchmark",
+            }
+        } else {
+            "screenshot"
+        };
+        let filename = format!("{}_{}.png", scenario_name, timestamp);
+        
+        // Convert to PNG bytes for database storage
+        if self.benchmark_mode {
+            let mut png_bytes = Vec::new();
+            if let Ok(_) = image::DynamicImage::ImageRgba8(img.clone()).write_to(
+                &mut std::io::Cursor::new(&mut png_bytes), 
+                image::ImageFormat::Png
+            ) {
+                self.benchmark_screenshot = Some(png_bytes);
+                log::info!("Screenshot captured for benchmark");
+            }
+        }
+        
+        if let Err(e) = img.save(&filename) {
             log::error!("Failed to save screenshot: {}", e);
         } else {
             log::info!("Screenshot saved: {} ({}x{})", filename, self.size.width, self.size.height);
@@ -774,7 +1025,8 @@ impl State {
         }
     }
     
-    fn take_screenshot(&mut self) {
+    fn take_screenshot(&mut self) -> Option<Vec<u8>> {
+        // Don't get a new output surface - just capture current frame
         // Create a texture to copy the framebuffer to
         let texture_desc = wgpu::TextureDescriptor {
             label: Some("Screenshot Texture"),
@@ -790,7 +1042,7 @@ impl State {
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         };
-        let screenshot_texture = self.device.create_texture(&texture_desc);
+        let _screenshot_texture = self.device.create_texture(&texture_desc);
         
         // Create a buffer to read the texture data
         let bytes_per_pixel = 4;
@@ -860,15 +1112,54 @@ impl State {
             
             // Save the image
             let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let filename = format!("screenshot_{}.png", timestamp);
-            if let Err(e) = img.save(&filename) {
-                log::error!("Failed to save screenshot: {}", e);
-            } else {
-                log::info!("Screenshot saved: {}", filename);
-                log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
-            }
+            let scenario_name = match self.benchmark_scenario {
+                Some(Scenario::ChunkNear) => "chunk_near",
+                Some(Scenario::ChunkFar) => "chunk_far",
+                Some(Scenario::SDF) => "sdf",
+                Some(Scenario::MultiChunk) => "multi_chunk",
+                Some(Scenario::StressTest) => "stress_test",
+                None => "manual",
+            };
+            let filename = format!("screenshot_{}_{}.png", scenario_name, timestamp);
             
-            output.present();
+            // Convert to PNG bytes for database storage
+            let mut png_bytes = Vec::new();
+            if let Ok(_) = image::DynamicImage::ImageRgba8(img.clone()).write_to(
+                &mut std::io::Cursor::new(&mut png_bytes), 
+                image::ImageFormat::Png
+            ) {
+                // Save to file
+                if let Err(e) = img.save(&filename) {
+                    log::error!("Failed to save screenshot: {}", e);
+                } else {
+                    log::info!("Screenshot saved: {}", filename);
+                    log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
+                    log::info!("Camera position: ({:.1}, {:.1}, {:.1})", 
+                              self.camera_pos.x, self.camera_pos.y, self.camera_pos.z);
+                    log::info!("Camera rotation: (yaw: {:.2}°, pitch: {:.2}°)",
+                              self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees());
+                    
+                    // Store screenshot data for benchmark
+                    if self.benchmark_mode {
+                        self.benchmark_screenshot = Some(png_bytes.clone());
+                        log::info!("Screenshot captured for benchmark");
+                    }
+                }
+                
+                return Some(png_bytes);
+            }
+        }
+        None
+    }
+    
+    fn save_screenshot_to_db(&self, filename: &str, png_data: &[u8]) {
+        if let Ok(conn) = Connection::open("perfmon.db") {
+            let _ = conn.execute(
+                "UPDATE benchmark_results SET screenshot_path = ?1, screenshot_data = ?2 
+                 WHERE id = (SELECT MAX(id) FROM benchmark_results)",
+                params![filename, png_data],
+            );
+            log::info!("Screenshot metadata saved to database");
         }
     }
     
@@ -949,17 +1240,246 @@ impl State {
             _ => false,
         }
     }
+    
+    fn start_benchmark(&mut self) {
+        if self.benchmark_mode {
+            self.benchmark_start = Some(Instant::now());
+            self.benchmark_frames.clear();
+            log::info!("Starting benchmark for scenario: {:?}", self.benchmark_scenario);
+        }
+    }
+    
+    fn update_benchmark(&mut self) -> bool {
+        if !self.benchmark_mode {
+            return true; // Continue running
+        }
+        
+        let frame_time = self.frame_start.elapsed().as_secs_f32() * 1000.0; // ms
+        self.benchmark_frames.push(frame_time);
+        
+        if let Some(start) = self.benchmark_start {
+            if start.elapsed() >= self.benchmark_duration {
+                // Benchmark complete
+                self.save_benchmark_results();
+                return false; // Stop running
+            }
+        }
+        
+        // Take screenshot if requested
+        if let Some(frame) = self.screenshot_frame {
+            if self.frame_count == frame {
+                self.screenshot_pending = true;
+            }
+        }
+        
+        true // Continue running
+    }
+    
+    fn save_benchmark_results(&self) {
+        if self.benchmark_frames.is_empty() {
+            log::warn!("No benchmark data to save");
+            return;
+        }
+        
+        let avg_frame_time = self.benchmark_frames.iter().sum::<f32>() / self.benchmark_frames.len() as f32;
+        let avg_fps = 1000.0 / avg_frame_time;
+        let max_frame_time = self.benchmark_frames.iter().fold(0.0f32, |a, &b| a.max(b));
+        let min_frame_time = self.benchmark_frames.iter().fold(f32::INFINITY, |a, &b| a.min(b));
+        let min_fps = 1000.0 / max_frame_time;  // Min FPS comes from max frame time
+        let max_fps = 1000.0 / min_frame_time;  // Max FPS comes from min frame time
+        
+        let scenario_name = match self.benchmark_scenario {
+            Some(Scenario::ChunkNear) => "chunk_near",
+            Some(Scenario::ChunkFar) => "chunk_far",
+            Some(Scenario::SDF) => "sdf",
+            Some(Scenario::MultiChunk) => "multi_chunk",
+            Some(Scenario::StressTest) => "stress_test",
+            None => "unknown",
+        };
+        
+        let lod_name = match self.forced_lod {
+            Some(LODLevel::Near) => "near",
+            Some(LODLevel::Medium) => "medium",
+            Some(LODLevel::Far) => "far",
+            Some(LODLevel::Auto) => "auto",
+            None => "default",
+        };
+        
+        // Get git commit hash
+        let commit_hash = Command::new("git")
+            .args(&["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_else(|| "unknown".to_string())
+            .trim()
+            .to_string();
+        
+        let result = BenchmarkResult {
+            scenario: scenario_name.to_string(),
+            commit_hash,
+            timestamp: chrono::Utc::now().timestamp(),
+            avg_fps,
+            min_fps,
+            max_fps,
+            frame_time_ms: avg_frame_time,
+            total_frames: self.benchmark_frames.len() as u64,
+            camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z],
+            camera_rot: [self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees()],
+            screenshot_path: None, // Will be updated if screenshot taken
+            render_mode: self.current_render_mode,
+            lod_level: lod_name.to_string(),
+        };
+        
+        self.save_to_database(&result);
+        
+        println!("\n📊 Benchmark Results for {}:", scenario_name);
+        println!("  Average FPS: {:.1}", avg_fps);
+        println!("  Min FPS: {:.1}", min_fps);
+        println!("  Max FPS: {:.1}", max_fps);
+        println!("  Average Frame Time: {:.2}ms", avg_frame_time);
+        println!("  Total Frames: {}", self.benchmark_frames.len());
+    }
+    
+    fn save_to_database(&self, result: &BenchmarkResult) {
+        let conn = match Connection::open("perfmon.db") {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("Failed to open database: {}", e);
+                return;
+            }
+        };
+        
+        // Create table if it doesn't exist
+        let create_table = r#"
+            CREATE TABLE IF NOT EXISTS benchmark_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scenario TEXT NOT NULL,
+                commit_hash TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                avg_fps REAL NOT NULL,
+                min_fps REAL NOT NULL,
+                max_fps REAL NOT NULL,
+                frame_time_ms REAL NOT NULL,
+                total_frames INTEGER NOT NULL,
+                camera_pos_x REAL NOT NULL,
+                camera_pos_y REAL NOT NULL,
+                camera_pos_z REAL NOT NULL,
+                camera_yaw REAL NOT NULL,
+                camera_pitch REAL NOT NULL,
+                screenshot_path TEXT,
+                screenshot_data BLOB,
+                render_mode REAL NOT NULL,
+                lod_level TEXT NOT NULL
+            )
+        "#;
+        
+        if let Err(e) = conn.execute(create_table, []) {
+            log::error!("Failed to create table: {}", e);
+            return;
+        }
+        
+        // Insert benchmark result
+        let insert = r#"
+            INSERT INTO benchmark_results (
+                scenario, commit_hash, timestamp, avg_fps, min_fps, max_fps,
+                frame_time_ms, total_frames, camera_pos_x, camera_pos_y, camera_pos_z,
+                camera_yaw, camera_pitch, screenshot_path, screenshot_data, render_mode, lod_level
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+        "#;
+        
+        if let Err(e) = conn.execute(
+            insert,
+            params![
+                result.scenario,
+                result.commit_hash,
+                result.timestamp,
+                result.avg_fps,
+                result.min_fps,
+                result.max_fps,
+                result.frame_time_ms,
+                result.total_frames,
+                result.camera_pos[0],
+                result.camera_pos[1],
+                result.camera_pos[2],
+                result.camera_rot[0],
+                result.camera_rot[1],
+                result.screenshot_path,
+                self.benchmark_screenshot.as_ref().map(|v| v.as_slice()),
+                result.render_mode,
+                result.lod_level
+            ],
+        ) {
+            log::error!("Failed to insert benchmark result: {}", e);
+        } else {
+            log::info!("Benchmark results saved to database");
+        }
+    }
+    
+    fn apply_scenario_settings(&mut self, scenario: Scenario) {
+        match scenario {
+            Scenario::ChunkNear => {
+                self.forced_lod = Some(LODLevel::Near);
+                self.current_render_mode = 0.0;
+                self.camera_pos = Point3::new(31.1, 114.0, 99.1);
+                self.camera_yaw = 3.355; // ~192.2 degrees in radians
+                self.camera_pitch = 0.991; // ~56.8 degrees in radians
+            }
+            Scenario::ChunkFar => {
+                self.forced_lod = Some(LODLevel::Far);
+                self.current_render_mode = 0.0;
+                self.camera_pos = Point3::new(31.1, 114.0, 99.1); // Same position as near
+                self.camera_yaw = 3.355; // ~192.2 degrees in radians
+                self.camera_pitch = 0.991; // ~56.8 degrees in radians
+            }
+            Scenario::SDF => {
+                self.forced_lod = None;
+                self.current_render_mode = 1.0; // SDF mode
+                self.camera_pos = Point3::new(31.1, 114.0, 99.1);
+                self.camera_yaw = 3.654;
+                self.camera_pitch = 1.166;
+            }
+            Scenario::MultiChunk => {
+                self.forced_lod = Some(LODLevel::Auto);
+                self.current_render_mode = 0.0;
+                self.camera_pos = Point3::new(64.0, 80.0, 64.0);
+                self.camera_yaw = 0.0;
+                self.camera_pitch = -0.4;
+            }
+            Scenario::StressTest => {
+                self.forced_lod = Some(LODLevel::Auto);
+                self.current_render_mode = 0.0;
+                self.camera_pos = Point3::new(256.0, 192.0, 256.0);
+                self.camera_yaw = 0.785;
+                self.camera_pitch = -0.785;
+            }
+        }
+    }
 }
 
 fn main() -> Result<()> {
     env_logger::init();
+    
+    // Parse command line arguments
+    let args = Args::parse();
     
     let event_loop = EventLoop::new()?;
     let window = Arc::new(WindowBuilder::new()
         .with_title("Voxel Engine - Rust/WGPU")
         .build(&event_loop)?);
     
-    let mut state = pollster::block_on(State::new(window.clone()))?;
+    let mut state = pollster::block_on(State::new(window.clone(), &args))?;
+    
+    // Apply scenario settings if in benchmark mode
+    if args.benchmark {
+        if let Some(scenario) = args.scenario {
+            state.apply_scenario_settings(scenario);
+            state.start_benchmark();
+        } else {
+            eprintln!("Error: --benchmark requires --scenario to be specified");
+            return Err(anyhow::anyhow!("Missing scenario for benchmark mode"));
+        }
+    }
     
     event_loop.run(move |event, control_flow| {
         match event {
@@ -1001,7 +1521,12 @@ fn main() -> Result<()> {
                         }
                         WindowEvent::RedrawRequested => {
                             match state.render() {
-                                Ok(_) => {}
+                                Ok(_) => {
+                                    // Check benchmark status
+                                    if !state.update_benchmark() {
+                                        control_flow.exit(); // Exit when benchmark completes
+                                    }
+                                }
                                 Err(wgpu::SurfaceError::Lost) => state.resize(state.size),
                                 Err(wgpu::SurfaceError::OutOfMemory) => control_flow.exit(),
                                 Err(e) => eprintln!("Render error: {:?}", e),

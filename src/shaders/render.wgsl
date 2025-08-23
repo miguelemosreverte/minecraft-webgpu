@@ -11,7 +11,8 @@ struct Uniforms {
     render_mode: f32,  // 0=SDF, 1=Direct Voxel
     aa_mode: f32,
     chunk_grid_size: f32,
-    padding: vec2<f32>,
+    lod_level: f32,    // 0=far, 0.5=medium, 1=near, 2=detail
+    padding: f32,
 }
 
 struct PerformanceStats {
