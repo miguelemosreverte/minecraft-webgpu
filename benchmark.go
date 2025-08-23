@@ -1150,6 +1150,7 @@ func printUsage() {
 	fmt.Println("  -run              Run benchmarks")
 	fmt.Println("  -generate         Generate static HTML site from database")
 	fmt.Println("  -all              Run benchmarks and generate site (auto-commits)")
+	fmt.Println("  -rerun-recent N   Re-run benchmarks for N most recent commits")
 	fmt.Println("  -scenario string  Benchmark scenario (chunk-near, chunk-far, sdf)")
 	fmt.Println("  -lod string       LOD level (near, far)")
 	fmt.Println("  -duration int     Benchmark duration in seconds (default 3)")
@@ -1160,11 +1161,13 @@ func printUsage() {
 	fmt.Println("  go run benchmark.go -all                    # Run all benchmarks and generate site")
 	fmt.Println("  go run benchmark.go -run -scenario sdf      # Run SDF benchmark")
 	fmt.Println("  go run benchmark.go -generate               # Generate static site only")
+	fmt.Println("  go run benchmark.go -rerun-recent 5         # Re-benchmark last 5 commits")
 	fmt.Println()
 	fmt.Println("Notes:")
 	fmt.Println("  - Running benchmarks auto-commits with 'wip:' prefix unless -no-commit is used")
 	fmt.Println("  - The root index.html shows the latest commit's benchmarks")
 	fmt.Println("  - overview.html shows all commits")
+	fmt.Println("  - Re-running recent commits improves statistical confidence")
 }
 
 func autoCommit() error {
@@ -1199,6 +1202,109 @@ func autoCommit() error {
 	return nil
 }
 
+func getRecentCommits(n int) ([]string, error) {
+	// Get the N most recent commit hashes
+	cmd := exec.Command("git", "log", fmt.Sprintf("-%d", n), "--format=%H")
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get recent commits: %v", err)
+	}
+	
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	var commits []string
+	for _, line := range lines {
+		if line != "" {
+			commits = append(commits, line)
+		}
+	}
+	
+	return commits, nil
+}
+
+func rerunRecentCommits(numCommits int, duration int) error {
+	commits, err := getRecentCommits(numCommits)
+	if err != nil {
+		return err
+	}
+	
+	fmt.Printf("\n🔄 Re-running benchmarks for %d recent commits...\n", len(commits))
+	fmt.Println("════════════════════════════════════════════")
+	
+	// Get current commit to restore later
+	currentCmd := exec.Command("git", "rev-parse", "HEAD")
+	currentCommitBytes, err := currentCmd.Output()
+	if err != nil {
+		return fmt.Errorf("failed to get current commit: %v", err)
+	}
+	currentCommit := strings.TrimSpace(string(currentCommitBytes))
+	
+	// Define standard benchmark scenarios
+	scenarios := []struct {
+		scenario string
+		lod      string
+	}{
+		{"chunk-near", "near"},
+		{"chunk-far", "far"},
+		{"sdf", ""},
+	}
+	
+	for i, commit := range commits {
+		shortCommit := commit
+		if len(shortCommit) > 7 {
+			shortCommit = shortCommit[:7]
+		}
+		
+		fmt.Printf("\n📌 [%d/%d] Checking out commit %s...\n", i+1, len(commits), shortCommit)
+		
+		// Checkout the commit
+		cmd := exec.Command("git", "checkout", commit)
+		if err := cmd.Run(); err != nil {
+			log.Printf("Failed to checkout %s: %v", shortCommit, err)
+			continue
+		}
+		
+		// Build at this commit
+		fmt.Printf("🔨 Building at %s...\n", shortCommit)
+		cmd = exec.Command("cargo", "build", "--release")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			log.Printf("Failed to build at %s: %v", shortCommit, err)
+			continue
+		}
+		
+		// Run benchmarks for this commit
+		fmt.Printf("📊 Running benchmarks for %s...\n", shortCommit)
+		for _, s := range scenarios {
+			if err := runBenchmark(s.scenario, s.lod, duration); err != nil {
+				log.Printf("Benchmark %s at %s failed: %v", s.scenario, shortCommit, err)
+			}
+			time.Sleep(1 * time.Second)
+		}
+		
+		fmt.Printf("✅ Completed benchmarks for %s\n", shortCommit)
+	}
+	
+	// Restore original commit
+	fmt.Printf("\n🔙 Restoring original commit %s...\n", currentCommit[:7])
+	cmd := exec.Command("git", "checkout", currentCommit)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to restore original commit: %v", err)
+	}
+	
+	// Rebuild at original commit
+	fmt.Println("🔨 Rebuilding at original commit...")
+	cmd = exec.Command("cargo", "build", "--release")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to rebuild at original commit: %v", err)
+	}
+	
+	fmt.Println("\n✅ Re-run of recent commits complete!")
+	return nil
+}
+
 func main() {
 	var (
 		runBenchmarks = flag.Bool("run", false, "Run benchmarks")
@@ -1209,14 +1315,24 @@ func main() {
 		duration      = flag.Int("duration", 3, "Benchmark duration in seconds")
 		outputDir     = flag.String("output", "benchmark-static", "Output directory for static site")
 		noCommit      = flag.Bool("no-commit", false, "Skip auto-commit")
+		rerunRecent   = flag.Int("rerun-recent", 0, "Re-run benchmarks for N most recent commits")
 		help          = flag.Bool("help", false, "Show usage")
 	)
 	
 	flag.Parse()
 	
-	if *help || (!*runBenchmarks && !*generateSite && !*runAll) {
+	if *help || (!*runBenchmarks && !*generateSite && !*runAll && *rerunRecent == 0) {
 		printUsage()
 		return
+	}
+	
+	// Handle re-running recent commits
+	if *rerunRecent > 0 {
+		if err := rerunRecentCommits(*rerunRecent, *duration); err != nil {
+			log.Fatalf("Failed to re-run recent commits: %v", err)
+		}
+		// After re-running, generate the site
+		*generateSite = true
 	}
 	
 	// Auto-commit unless disabled
