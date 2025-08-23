@@ -187,7 +187,12 @@
                 const perfChart = new Chart(perfCanvas, {
                     type: 'bar',
                     data: {
-                        labels: scenarios.map(s => s.scenario + '-' + s.lod),
+                        labels: scenarios.map(s => {
+                            if (s.lod === 'default' || s.lod === 'auto') {
+                                return s.scenario;
+                            }
+                            return s.scenario + ' [lod:' + s.lod + ']';
+                        }),
                         datasets: [{
                             label: 'Average FPS',
                             data: scenarios.map(s => s.avgFPS),
@@ -250,7 +255,9 @@
                 const avgTimeSeriesDatasets = scenarios
                     .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
                     .map((scenario, idx) => ({
-                        label: scenario.scenario + '-' + scenario.lod,
+                        label: scenario.lod === 'default' || scenario.lod === 'auto' 
+                            ? scenario.scenario 
+                            : scenario.scenario + ' [lod:' + scenario.lod + ']',
                         data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
                         borderColor: [
                             'rgb(34, 197, 94)',
