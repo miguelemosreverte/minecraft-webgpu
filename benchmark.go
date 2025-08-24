@@ -1506,7 +1506,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
 }
 
 // generateAggregatedScenarioHTML generates a detail page for a specific scenario across all commits
-func generateAggregatedScenarioHTML(scenario string, lod string, benchmarks []Benchmark) string {
+func generateAggregatedScenarioHTML(db *sql.DB, scenario string, lod string, benchmarks []Benchmark) string {
 	// Filter benchmarks for this scenario+lod combination
 	var scenarioBenchmarks []Benchmark
 	for _, b := range benchmarks {
@@ -1541,22 +1541,87 @@ func generateAggregatedScenarioHTML(scenario string, lod string, benchmarks []Be
 	}
 	avgFPS := totalFPS / float64(len(scenarioBenchmarks))
 	
-	// Get screenshot from first run
-	screenshot := ""
+	// Get screenshots from most recent run (including additional screenshots)
+	var screenshots []string
+	var mostRecentBenchmark Benchmark
+	
+	// Find the most recent benchmark with screenshots
 	for _, b := range scenarioBenchmarks {
 		if b.Screenshot != "" {
-			screenshot = b.Screenshot
-			break
+			mostRecentBenchmark = b
+			break // scenarioBenchmarks should already be sorted by timestamp desc
 		}
 	}
 	
+	// Load additional screenshots if we have a benchmark with a main screenshot
+	if mostRecentBenchmark.Screenshot != "" && db != nil {
+		// Load additional screenshots from the benchmark_screenshots table
+		additionalScreenshots := loadAdditionalScreenshots(db, mostRecentBenchmark.ID)
+		
+		// Combine main screenshot with additional ones
+		screenshots = append([]string{mostRecentBenchmark.Screenshot}, additionalScreenshots...)
+	} else if mostRecentBenchmark.Screenshot != "" {
+		// If no db connection, just use main screenshot
+		screenshots = []string{mostRecentBenchmark.Screenshot}
+	}
+	
+	// Generate screenshot HTML (carousel if multiple, single image if one)
 	screenshotHTML := `<div class="w-full h-64 bg-gray-700 rounded-lg flex items-center justify-center">
                     <span class="text-gray-500">No screenshot</span>
                 </div>`
-	if screenshot != "" {
-		screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
-                     alt="Benchmark screenshot" 
-                     class="w-full h-64 object-cover rounded-lg">`, screenshot)
+	
+	if len(screenshots) > 0 {
+		if len(screenshots) == 1 {
+			// Single screenshot
+			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
+					 alt="Benchmark screenshot" 
+					 class="w-full h-64 object-cover rounded-lg">`, screenshots[0])
+		} else {
+			// Multiple screenshots - create carousel
+			screenshotHTML = fmt.Sprintf(`
+				<div x-data="{ currentSlide: 0, totalSlides: %d }" class="relative">
+					<div class="overflow-hidden rounded-lg">
+						<div class="flex transition-transform duration-300" 
+							 :style="'transform: translateX(-' + (currentSlide * 100) + '%%)'">
+							`, len(screenshots))
+			
+			for _, screenshot := range screenshots {
+				screenshotHTML += fmt.Sprintf(`
+					<div class="w-full flex-shrink-0">
+						<img src="data:image/png;base64,%s" 
+							 alt="Benchmark screenshot" 
+							 class="w-full h-64 object-cover">
+					</div>`, screenshot)
+			}
+			
+			screenshotHTML += `
+						</div>
+					</div>
+					
+					<!-- Navigation buttons -->
+					<button @click="currentSlide = (currentSlide - 1 + totalSlides) % totalSlides" 
+							class="absolute left-2 top-1/2 -translate-y-1/2 bg-black/50 hover:bg-black/70 text-white p-2 rounded-full">
+						<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+						</svg>
+					</button>
+					<button @click="currentSlide = (currentSlide + 1) % totalSlides" 
+							class="absolute right-2 top-1/2 -translate-y-1/2 bg-black/50 hover:bg-black/70 text-white p-2 rounded-full">
+						<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+						</svg>
+					</button>
+					
+					<!-- Dots indicator -->
+					<div class="absolute bottom-2 left-1/2 -translate-x-1/2 flex space-x-2">
+						<template x-for="i in totalSlides" :key="i">
+							<button @click="currentSlide = i - 1" 
+									:class="currentSlide === i - 1 ? 'bg-white' : 'bg-white/50'" 
+									class="w-2 h-2 rounded-full transition-colors"></button>
+						</template>
+					</div>
+				</div>`
+		}
 	}
 	
 	// Sort commits by timestamp (newest first)
@@ -1871,7 +1936,7 @@ func generateStaticSite(db *sql.DB, outputDir string) error {
 		if !uniqueScenarios[key] {
 			uniqueScenarios[key] = true
 			
-			scenarioHTML := generateAggregatedScenarioHTML(g.Scenario, g.LOD, benchmarks)
+			scenarioHTML := generateAggregatedScenarioHTML(db, g.Scenario, g.LOD, benchmarks)
 			if scenarioHTML != "" {
 				filename := fmt.Sprintf("aggregated_%s_%s.html", g.Scenario, g.LOD)
 				scenarioPath := filepath.Join(outputDir, filename)
