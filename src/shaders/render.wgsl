@@ -199,7 +199,9 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
     result.normal_calcs = 0u;
     
     var t = 0.01; // Start closer
-    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0;
+    // Scale max distance with render distance (chunk grid size)
+    // For 11x11 chunks, we want to see across the entire grid
+    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * uniforms.chunk_grid_size;
     let max_iterations = 512u; // Balanced iteration count
     var last_sign = 1.0;
     
