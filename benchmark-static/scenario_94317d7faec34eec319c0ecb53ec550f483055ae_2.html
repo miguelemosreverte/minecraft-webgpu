@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>sdf - default - Performance Details</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <div class="mb-8">
+            <a href="commit_94317d7faec34eec319c0ecb53ec550f483055ae.html" class="text-blue-400 hover:text-blue-300 mb-4 inline-block">← Back to Commit</a>
+            <h1 class="text-4xl font-bold mb-2">Scenario Details</h1>
+            <p class="text-xl text-gray-400">sdf (LOD: default) - Commit 94317d7</p>
+        </div>
+        
+        <!-- Reproducibility Commands -->
+        <div class="bg-gray-800 p-4 rounded-lg mb-6">
+            <h3 class="text-sm text-gray-400 mb-2">📊 Reproduce benchmark results:</h3>
+            <div class="font-mono text-sm space-y-2 mb-4">
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-green-400">git checkout 94317d7faec34eec319c0ecb53ec550f483055ae</code>
+                </div>
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-green-400">cargo run --release -- --benchmark --scenario sdf --duration 3</code>
+                </div>
+            </div>
+            
+            <h3 class="text-sm text-gray-400 mb-2 mt-4">🎮 Interactive exploration:</h3>
+            <div class="font-mono text-sm space-y-2">
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-blue-400">cargo run --release -- --scenario sdf</code>
+                </div>
+            </div>
+            <p class="text-xs text-gray-500 mt-2">Controls: WASD to move • Mouse to look • L to cycle LOD • ESC to release mouse</p>
+        </div>
+        
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Avg FPS</h3>
+                <p class="text-2xl font-bold">11.0</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Min FPS</h3>
+                <p class="text-2xl font-bold">0.8</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Max FPS</h3>
+                <p class="text-2xl font-bold">120.0</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Frame Time</h3>
+                <p class="text-2xl font-bold">91.06ms</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Total Runs</h3>
+                <p class="text-2xl font-bold">1</p>
+            </div>
+        </div>
+        
+        <h2 class="text-2xl font-semibold mb-4">Individual Runs</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+
+            <div class="bg-gray-800 rounded-lg overflow-hidden">
+                <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAyAAAAJYCAYAAACadoJwAAArBklEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a++3ge9i7nqqquuuuqqq6666qqrrvrPR+Wqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5r8I/zFwtjD1zXEgAAAABJRU5ErkJggg==" 
+                     alt="Run 1" 
+                     class="w-full h-48 object-cover rounded-t-lg">
+                <div class="p-4">
+                    <h3 class="font-semibold text-lg mb-2">Run #1</h3>
+                    <div class="text-xs text-gray-400 mb-3">00:44:01</div>
+                    <div class="space-y-2">
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Avg FPS:</span>
+                            <span class="font-mono">11.0</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Min FPS:</span>
+                            <span class="font-mono">0.8</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Max FPS:</span>
+                            <span class="font-mono">120.0</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-sm text-gray-400">Frame Time:</span>
+                            <span class="font-mono">91.06ms</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg mb-6">
+            <h2 class="text-xl font-semibold mb-4">Run-to-Run Performance</h2>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="runChart"></canvas>
+            </div>
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl font-semibold mb-4">FPS Time Series (Per Run)</h2>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="timeSeriesChart"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        const runs = [{"avgFPS":10.982178688049316,"frameTime":91.05661010742188,"maxFPS":120,"minFPS":0.7630588412284851,"scenario":"sdf","timeSeries":[0.76305884,106.94902,72.58232]}];
+        
+        const ctx = document.getElementById('runChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: runs.map((r, i) => 'Run #' + (i + 1)),
+                datasets: [{
+                    label: 'Average FPS',
+                    data: runs.map(r => r.avgFPS),
+                    borderColor: 'rgb(34, 197, 94)',
+                    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                    tension: 0.1
+                }, {
+                    label: 'Min FPS',
+                    data: runs.map(r => r.minFPS),
+                    borderColor: 'rgb(239, 68, 68)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    tension: 0.1
+                }, {
+                    label: 'Max FPS',
+                    data: runs.map(r => r.maxFPS),
+                    borderColor: 'rgb(59, 130, 246)',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    tension: 0.1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        labels: { color: 'rgb(209, 213, 219)' }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    },
+                    y: {
+                        ticks: { color: 'rgb(156, 163, 175)' },
+                        grid: { color: 'rgb(55, 65, 81)' }
+                    }
+                }
+            }
+        });
+        
+        // Time Series Chart
+        const timeSeriesCtx = document.getElementById('timeSeriesChart').getContext('2d');
+        
+        // Prepare time series data
+        const timeSeriesDatasets = runs.map((run, idx) => {
+            const data = run.timeSeries || [];
+            return {
+                label: 'Run #' + (idx + 1),
+                data: data.map((fps, i) => ({ x: i * 0.1, y: fps })), // Assuming 10Hz sampling
+                borderColor: [
+                    'rgb(34, 197, 94)',
+                    'rgb(59, 130, 246)',
+                    'rgb(239, 68, 68)',
+                    'rgb(251, 191, 36)',
+                    'rgb(168, 85, 247)'
+                ][idx % 5],
+                backgroundColor: 'transparent',
+                borderWidth: 2,
+                pointRadius: 0,
+                tension: 0.1
+            };
+        }).filter(ds => ds.data.length > 0);
+        
+        if (timeSeriesDatasets.length > 0) {
+            new Chart(timeSeriesCtx, {
+                type: 'line',
+                data: { datasets: timeSeriesDatasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { color: 'rgb(209, 213, 219)' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: (items) => 'Time: ' + items[0].parsed.x.toFixed(1) + 's',
+                                label: (item) => item.dataset.label + ': ' + item.parsed.y.toFixed(1) + ' FPS'
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'FPS',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        }
+                    }
+                }
+            });
+        } else {
+            document.getElementById('timeSeriesChart').parentElement.innerHTML += 
+                '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+        }
+    </script>
+</body>
+</html>

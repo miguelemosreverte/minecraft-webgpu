@@ -40,10 +40,10 @@ const VOXEL_SIZE: f32 = 1.0;
 
 // Sample SDF from the combined 3x3 chunk texture
 fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
-    // The combined texture represents an NxN grid of chunks
-    // Each chunk is 256 units
+    // The combined texture represents a 3x3 grid of chunks
+    // Each chunk is 256 units, so the total texture covers 768x256x768 world units
     let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
-    let combined_size = chunk_size * uniforms.chunk_grid_size;
+    let combined_size = chunk_size * 3.0; // 768 units for 3 chunks
     
     // The texture origin is at (camera_chunk - 1) * 256 in world space
     let texture_origin = vec3<f32>(uniforms.chunk_offset_x, 0.0, uniforms.chunk_offset_z);
@@ -61,15 +61,13 @@ fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
     // Normalize to texture coordinates [0, 1] for the combined texture
     let normalized_pos = local_pos / vec3<f32>(combined_size, chunk_size, combined_size);
     
-    // The combined texture is (N*256-1)x255x(N*256-1)
-    let tex_size = uniforms.chunk_grid_size * 256.0 - 1.0;
-    let tex_coords = normalized_pos * vec3<f32>(tex_size, 255.0, tex_size);
+    // The combined texture is 768x256x768
+    let tex_coords = normalized_pos * vec3<f32>(767.0, 255.0, 767.0);
     
     if (use_smooth) {
         // Trilinear interpolation for smooth surfaces
         let coord0 = vec3<i32>(floor(tex_coords));
-        let tex_size_i = i32(uniforms.chunk_grid_size * 256.0 - 1.0);
-        let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(tex_size_i, 255, tex_size_i));
+        let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(767, 255, 767));
         let frac = fract(tex_coords);
         
         // Sample 8 corners for trilinear interpolation
@@ -93,8 +91,7 @@ fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
     } else {
         // Nearest neighbor for sharp corners
         let coord = vec3<i32>(round(tex_coords));
-        let tex_size_i = i32(uniforms.chunk_grid_size * 256.0 - 1.0);
-        let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(tex_size_i, 255, tex_size_i));
+        let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(767, 255, 767));
         return textureLoad(sdf_data, clamped_coord, 0).r;
     }
 }
@@ -197,8 +194,7 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
     result.normal_calcs = 0u;
     
     var t = 0.01; // Start closer
-    // Scale max distance based on render distance (chunk grid size)
-    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * uniforms.chunk_grid_size * 0.75;
+    let max_dist = f32(WORLD_SIZE) * VOXEL_SIZE * 2.0;
     let max_iterations = 512u; // Balanced iteration count
     var last_sign = 1.0;
     

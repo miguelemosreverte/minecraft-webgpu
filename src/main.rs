@@ -69,7 +69,7 @@ struct Args {
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
     
-    /// Render distance in chunks (e.g., 3 for 3x3 grid, 10 for 10x10 grid)
+    /// Render distance in chunks (must be odd: 3 for 3x3, 5 for 5x5, etc.)
     #[arg(long, default_value = "3")]
     render_distance: u32,
 }
@@ -351,6 +351,17 @@ impl State {
     }
     
     async fn new(window: Arc<Window>, args: &Args) -> Result<Self> {
+        // Validate render distance is odd
+        if args.render_distance % 2 == 0 {
+            log::warn!("Render distance must be odd for proper centering. Using {} instead of {}", 
+                      args.render_distance + 1, args.render_distance);
+        }
+        let render_distance = if args.render_distance % 2 == 0 { 
+            args.render_distance + 1 
+        } else { 
+            args.render_distance 
+        };
+        
         let size = window.inner_size();
         
         // Create instance
@@ -419,7 +430,7 @@ impl State {
             time: 0.0,
             render_mode: 0.0, // SDF mode
             aa_mode: 0.0,
-            chunk_grid_size: args.render_distance as f32,
+            chunk_grid_size: render_distance as f32,
             lod_level: 1.0, // Default to near LOD
             sdf_resolution: 256.0, // Default to main texture resolution
             feature_flags: 0.0, // No features enabled by default
@@ -678,7 +689,7 @@ impl State {
             enable_ambient_occlusion: args.features.iter().any(|f| f == "ambient-occlusion"),
             enable_soft_shadows: args.features.iter().any(|f| f == "soft-shadows"),
             chunk_cache: ChunkTextureCache::new(),
-            render_distance: args.render_distance,
+            render_distance,
             bind_group_layout,
         })
     }
@@ -1102,11 +1113,10 @@ impl State {
         let camera_chunk_x = (self.camera_pos.x / chunk_size).floor() as i32;
         let camera_chunk_z = (self.camera_pos.z / chunk_size).floor() as i32;
         
-        // Create textures for all visible chunks
+        // Create textures for all visible chunks (hardcoded 3x3)
         let mut chunks_to_render = Vec::new();
-        let half_distance = (self.render_distance / 2) as i32;
-        for dx in -half_distance..=half_distance {
-            for dz in -half_distance..=half_distance {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
                 let chunk_x = camera_chunk_x + dx;
                 let chunk_z = camera_chunk_z + dz;
                 
@@ -1122,14 +1132,13 @@ impl State {
                      chunks_to_render.len(), camera_chunk_x, camera_chunk_z);
         }
         
-        // Create a combined 3D texture for all chunks
-        let texture_size = self.render_distance * 256;
+        // Create a combined 3D texture for all chunks (hardcoded 3x3 = 768x256x768)
         let combined_texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Combined Chunks SDF"),
             size: wgpu::Extent3d {
-                width: texture_size,
+                width: 768,  // 3 chunks * 256
                 height: 256,
-                depth_or_array_layers: texture_size
+                depth_or_array_layers: 768  // 3 chunks * 256
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -1148,10 +1157,9 @@ impl State {
             let chunk_key = (*chunk_x, *chunk_z);
             if let Some(chunk_texture) = self.chunk_cache.textures.get(&chunk_key) {
                 // Calculate position in the combined texture
-                // Map chunk coordinates to texture space
-                let half_distance = (self.render_distance / 2) as i32;
-                let rel_x = (*chunk_x - camera_chunk_x + half_distance) as u32;
-                let rel_z = (*chunk_z - camera_chunk_z + half_distance) as u32;
+                // Map chunk coordinates to texture space (center chunk is at 1,1 in 0-2 range)
+                let rel_x = (*chunk_x - camera_chunk_x + 1) as u32;
+                let rel_z = (*chunk_z - camera_chunk_z + 1) as u32;
                 
                 encoder.copy_texture_to_texture(
                     wgpu::ImageCopyTexture {
@@ -1211,11 +1219,10 @@ impl State {
         // Update uniforms with the center chunk offset for the combined texture
         let uniforms = self.get_current_uniforms();
         let mut chunk_uniforms = uniforms;
-        // The combined texture represents an NxN grid centered at camera chunk
-        // So the "origin" of the combined texture is at (camera_chunk - half_distance) * 256
-        let half_distance = (self.render_distance / 2) as i32;
-        chunk_uniforms.chunk_offset_x = (camera_chunk_x - half_distance) as f32 * 256.0;
-        chunk_uniforms.chunk_offset_z = (camera_chunk_z - half_distance) as f32 * 256.0;
+        // The combined texture represents a 3x3 grid centered at camera chunk
+        // So the "origin" of the combined texture is at (camera_chunk - 1) * 256
+        chunk_uniforms.chunk_offset_x = (camera_chunk_x - 1) as f32 * 256.0;
+        chunk_uniforms.chunk_offset_z = (camera_chunk_z - 1) as f32 * 256.0;
         
         self.queue.write_buffer(
             &self.uniform_buffer,
