@@ -18,18 +18,20 @@ import (
 )
 
 type Benchmark struct {
-	Scenario   string    `json:"scenario"`
-	Commit     string    `json:"commit"`
-	SourceHash string    `json:"sourceHash"`
-	Timestamp  int64     `json:"timestamp"`
-	AvgFPS     float64   `json:"avgFPS"`
-	MinFPS     float64   `json:"minFPS"`
-	MaxFPS     float64   `json:"maxFPS"`
-	FrameTime  float64   `json:"frameTime"`
-	LOD        string    `json:"lod"`
-	CameraPos  CameraPos `json:"cameraPos"`
-	Screenshot string    `json:"screenshot"`
-	TimeSeries []float64 `json:"timeSeries"`
+	ID          int64       `json:"id"`
+	Scenario    string      `json:"scenario"`
+	Commit      string      `json:"commit"`
+	SourceHash  string      `json:"sourceHash"`
+	Timestamp   int64       `json:"timestamp"`
+	AvgFPS      float64     `json:"avgFPS"`
+	MinFPS      float64     `json:"minFPS"`
+	MaxFPS      float64     `json:"maxFPS"`
+	FrameTime   float64     `json:"frameTime"`
+	LOD         string      `json:"lod"`
+	CameraPos   CameraPos   `json:"cameraPos"`
+	Screenshot  string      `json:"screenshot"`
+	Screenshots []string    `json:"screenshots"` // Multiple screenshots
+	TimeSeries  []float64   `json:"timeSeries"`
 }
 
 type CameraPos struct {
@@ -96,9 +98,34 @@ func runBenchmark(scenario, lod string, duration int) error {
 	return cmd.Run()
 }
 
+func loadAdditionalScreenshots(db *sql.DB, benchmarkID int64) []string {
+	query := `
+		SELECT screenshot_data 
+		FROM benchmark_screenshots 
+		WHERE benchmark_id = ? 
+		ORDER BY screenshot_index
+	`
+	
+	rows, err := db.Query(query, benchmarkID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	
+	var screenshots []string
+	for rows.Next() {
+		var screenshotData []byte
+		if err := rows.Scan(&screenshotData); err == nil && len(screenshotData) > 0 {
+			screenshots = append(screenshots, base64.StdEncoding.EncodeToString(screenshotData))
+		}
+	}
+	return screenshots
+}
+
 func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 	query := `
 		SELECT 
+			id,
 			scenario,
 			commit_hash,
 			COALESCE(source_hash, '') as source_hash,
@@ -130,6 +157,7 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		var timeSeriesJSON string
 		
 		err := rows.Scan(
+			&b.ID,
 			&b.Scenario,
 			&b.Commit,
 			&b.SourceHash,
@@ -164,6 +192,21 @@ func loadBenchmarks(db *sql.DB) ([]Benchmark, error) {
 		
 		if len(screenshotData) > 0 {
 			b.Screenshot = base64.StdEncoding.EncodeToString(screenshotData)
+		}
+		
+		// Load additional screenshots from the benchmark_screenshots table
+		additionalScreenshots := loadAdditionalScreenshots(db, b.ID)
+		
+		// Combine main screenshot with additional ones
+		if b.Screenshot != "" {
+			b.Screenshots = append([]string{b.Screenshot}, additionalScreenshots...)
+		} else {
+			b.Screenshots = additionalScreenshots
+		}
+		
+		// Ensure we always have a main screenshot
+		if b.Screenshot == "" && len(b.Screenshots) > 0 {
+			b.Screenshot = b.Screenshots[0]
 		}
 		
 		// Parse time series JSON
@@ -1169,6 +1212,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
     <title>%s - %s - Performance Details</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 </head>
 <body class="bg-gray-900 text-gray-100">
     <div class="container mx-auto px-4 py-8 max-w-7xl">
@@ -1228,7 +1272,42 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                     <span class="text-gray-500">No screenshot</span>
                 </div>`
 		
-		if run.Screenshot != "" {
+		// Check if we have multiple screenshots
+		if len(run.Screenshots) > 1 {
+			// Create a carousel for multiple screenshots
+			screenshotHTML = fmt.Sprintf(`<div class="relative w-full h-48 bg-gray-700 rounded-t-lg overflow-hidden" x-data="{ currentSlide: 0, totalSlides: %d }">
+                    <div class="flex transition-transform duration-300" :style="'transform: translateX(-' + (currentSlide * 100) + '%%)'">`, len(run.Screenshots))
+			
+			for j, screenshot := range run.Screenshots {
+				screenshotHTML += fmt.Sprintf(`
+                        <img src="data:image/png;base64,%s" 
+                             alt="Run %d - View %d" 
+                             class="w-full h-48 object-cover flex-shrink-0">`, screenshot, i+1, j+1)
+			}
+			
+			screenshotHTML += `
+                    </div>
+                    <button @click="currentSlide = (currentSlide - 1 + totalSlides) % totalSlides" 
+                            class="absolute left-2 top-1/2 -translate-y-1/2 bg-black/50 text-white p-1 rounded hover:bg-black/70">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <button @click="currentSlide = (currentSlide + 1) % totalSlides" 
+                            class="absolute right-2 top-1/2 -translate-y-1/2 bg-black/50 text-white p-1 rounded hover:bg-black/70">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </button>
+                    <div class="absolute bottom-2 left-1/2 -translate-x-1/2 flex space-x-1">
+                        <template x-for="(_, index) in Array(totalSlides).fill()" :key="index">
+                            <button @click="currentSlide = index" 
+                                    :class="currentSlide === index ? 'bg-white' : 'bg-white/50'"
+                                    class="w-2 h-2 rounded-full transition-colors"></button>
+                        </template>
+                    </div>
+                </div>`
+		} else if run.Screenshot != "" {
 			screenshotHTML = fmt.Sprintf(`<img src="data:image/png;base64,%s" 
                      alt="Run %d" 
                      class="w-full h-48 object-cover rounded-t-lg">`, run.Screenshot, i+1)

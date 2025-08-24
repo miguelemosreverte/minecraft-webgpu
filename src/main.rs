@@ -194,6 +194,8 @@ struct State {
     benchmark_duration: Duration,
     screenshot_frame: Option<u64>,
     benchmark_screenshot: Option<Vec<u8>>,  // Store screenshot data for benchmark
+    benchmark_screenshots: Vec<Vec<u8>>,  // Multiple screenshots for scenarios
+    benchmark_camera_index: usize,  // Current camera position index
     
     // LOD control
     forced_lod: Option<LODLevel>,
@@ -209,6 +211,24 @@ struct State {
 }
 
 impl State {
+    fn get_scenario_camera_positions(&self) -> Vec<(Point3<f32>, f32, f32)> {
+        // Return camera positions for multi-screenshot scenarios
+        match self.benchmark_scenario {
+            Some(Scenario::MultiChunk) | Some(Scenario::ChunkNear) | Some(Scenario::ChunkFar) => {
+                vec![
+                    // First position: original view
+                    (Point3::new(31.1, 114.0, 99.1), 3.654, 1.166),
+                    // Second position: lower angle showing more chunks
+                    (Point3::new(78.6, 53.3, 91.6), 3.536, 0.398),
+                ]
+            },
+            _ => {
+                // Single camera position for other scenarios
+                vec![(self.camera_pos, self.camera_yaw, self.camera_pitch)]
+            }
+        }
+    }
+    
     async fn new(window: Arc<Window>, args: &Args) -> Result<Self> {
         let size = window.inner_size();
         
@@ -526,6 +546,8 @@ impl State {
             benchmark_duration: Duration::from_secs(args.duration),
             screenshot_frame: args.screenshot_frame,
             benchmark_screenshot: None,
+            benchmark_screenshots: Vec::new(),
+            benchmark_camera_index: 0,
             forced_lod: args.lod,
             current_render_mode: args.render_mode.unwrap_or(0.0),
             save_screenshots: args.save_screenshots,
@@ -1103,9 +1125,8 @@ impl State {
     }
     
     fn take_screenshot(&mut self) -> Option<Vec<u8>> {
-        // Don't get a new output surface - just capture current frame
-        // Create a texture to copy the framebuffer to
-        let texture_desc = wgpu::TextureDescriptor {
+        // Create offscreen texture with COPY_SRC using same format as surface
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Screenshot Texture"),
             size: wgpu::Extent3d {
                 width: self.size.width,
@@ -1116,10 +1137,42 @@ impl State {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.config.format,
-            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
-        };
-        let _screenshot_texture = self.device.create_texture(&texture_desc);
+        });
+        
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        
+        // Render to the offscreen texture
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Screenshot Encoder"),
+        });
+        
+        {
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Screenshot Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.2,
+                            b: 0.3,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            
+            render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            render_pass.draw(0..4, 0..1);
+        }
         
         // Create a buffer to read the texture data
         let bytes_per_pixel = 4;
@@ -1135,99 +1188,93 @@ impl State {
             mapped_at_creation: false,
         });
         
-        // Get current frame
-        if let Ok(output) = self.surface.get_current_texture() {
-            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Screenshot Encoder"),
-            });
-            
-            // Copy texture to buffer
-            encoder.copy_texture_to_buffer(
-                wgpu::ImageCopyTexture {
-                    texture: &output.texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
+        // Copy the rendered texture to buffer
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &buffer,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(self.size.height),
                 },
-                wgpu::ImageCopyBuffer {
-                    buffer: &buffer,
-                    layout: wgpu::ImageDataLayout {
-                        offset: 0,
-                        bytes_per_row: Some(padded_bytes_per_row),
-                        rows_per_image: Some(self.size.height),
-                    },
-                },
-                wgpu::Extent3d {
-                    width: self.size.width,
-                    height: self.size.height,
-                    depth_or_array_layers: 1,
-                },
-            );
-            
-            self.queue.submit(std::iter::once(encoder.finish()));
-            
-            // Read buffer and save image
-            let buffer_slice = buffer.slice(..);
-            buffer_slice.map_async(wgpu::MapMode::Read, |_| {});
-            self.device.poll(wgpu::Maintain::Wait);
-            
-            let data = buffer_slice.get_mapped_range();
-            let mut img = ImageBuffer::<Rgba<u8>, Vec<u8>>::new(self.size.width, self.size.height);
-            
-            for y in 0..self.size.height {
-                for x in 0..self.size.width {
-                    let offset = (y * padded_bytes_per_row + x * bytes_per_pixel) as usize;
-                    if offset + 3 < data.len() {
-                        let pixel = Rgba([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
-                        img.put_pixel(x, y, pixel);
-                    }
+            },
+            wgpu::Extent3d {
+                width: self.size.width,
+                height: self.size.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        
+        self.queue.submit(std::iter::once(encoder.finish()));
+        
+        // Read buffer and save image
+        let buffer_slice = buffer.slice(..);
+        buffer_slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device.poll(wgpu::Maintain::Wait);
+        
+        let data = buffer_slice.get_mapped_range();
+        let mut img = ImageBuffer::<Rgba<u8>, Vec<u8>>::new(self.size.width, self.size.height);
+        
+        for y in 0..self.size.height {
+            for x in 0..self.size.width {
+                let offset = (y * padded_bytes_per_row + x * bytes_per_pixel) as usize;
+                if offset + 3 < data.len() {
+                    let pixel = Rgba([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
+                    img.put_pixel(x, y, pixel);
                 }
-            }
-            
-            drop(data);
-            buffer.unmap();
-            
-            // Save the image
-            let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let scenario_name = match self.benchmark_scenario {
-                Some(Scenario::ChunkNear) => "chunk_near",
-                Some(Scenario::ChunkFar) => "chunk_far",
-                Some(Scenario::SDF) => "sdf",
-                Some(Scenario::MultiChunk) => "multi_chunk",
-                Some(Scenario::StressTest) => "stress_test",
-                None => "manual",
-            };
-            let filename = format!("screenshot_{}_{}.png", scenario_name, timestamp);
-            
-            // Convert to PNG bytes for database storage
-            let mut png_bytes = Vec::new();
-            if let Ok(_) = image::DynamicImage::ImageRgba8(img.clone()).write_to(
-                &mut std::io::Cursor::new(&mut png_bytes), 
-                image::ImageFormat::Png
-            ) {
-                // Only save to file if explicitly requested
-                if self.save_screenshots {
-                    if let Err(e) = img.save(&filename) {
-                        log::error!("Failed to save screenshot: {}", e);
-                    } else {
-                        log::info!("Screenshot saved to file: {}", filename);
-                        log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
-                        log::info!("Camera position: ({:.1}, {:.1}, {:.1})", 
-                                  self.camera_pos.x, self.camera_pos.y, self.camera_pos.z);
-                        log::info!("Camera rotation: (yaw: {:.2}°, pitch: {:.2}°)",
-                                  self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees());
-                    }
-                }
-                
-                // Store screenshot data for benchmark (always stored in database)
-                if self.benchmark_mode {
-                    self.benchmark_screenshot = Some(png_bytes.clone());
-                    log::info!("Screenshot captured for benchmark (stored in database)");
-                }
-                
-                return Some(png_bytes);
             }
         }
+        
+        drop(data);
+        buffer.unmap();
+        
+        // Save the image
+        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let scenario_name = match self.benchmark_scenario {
+            Some(Scenario::ChunkNear) => "chunk_near",
+            Some(Scenario::ChunkFar) => "chunk_far",
+            Some(Scenario::SDF) => "sdf",
+            Some(Scenario::MultiChunk) => "multi_chunk",
+            Some(Scenario::StressTest) => "stress_test",
+            None => "manual",
+        };
+        let filename = format!("screenshot_{}_{}.png", scenario_name, timestamp);
+        
+        // Convert to PNG bytes for database storage
+        let mut png_bytes = Vec::new();
+        if let Ok(_) = image::DynamicImage::ImageRgba8(img.clone()).write_to(
+            &mut std::io::Cursor::new(&mut png_bytes), 
+            image::ImageFormat::Png
+        ) {
+            // Only save to file if explicitly requested
+            if self.save_screenshots {
+                if let Err(e) = img.save(&filename) {
+                    log::error!("Failed to save screenshot: {}", e);
+                } else {
+                    log::info!("Screenshot saved to file: {}", filename);
+                    log::info!("Screenshot dimensions: {}x{}", self.size.width, self.size.height);
+                    log::info!("Camera position: ({:.1}, {:.1}, {:.1})", 
+                              self.camera_pos.x, self.camera_pos.y, self.camera_pos.z);
+                    log::info!("Camera rotation: (yaw: {:.2}°, pitch: {:.2}°)",
+                              self.camera_yaw.to_degrees(), self.camera_pitch.to_degrees());
+                }
+            }
+            
+            // Store screenshot data for benchmark (always stored in database)
+            if self.benchmark_mode {
+                self.benchmark_screenshot = Some(png_bytes.clone());
+                log::info!("Screenshot captured for benchmark (stored in database)");
+            }
+            
+            return Some(png_bytes);
+        }
+        
         None
     }
     
@@ -1368,16 +1415,49 @@ impl State {
         self.benchmark_frames.push(frame_time);
         
         if let Some(start) = self.benchmark_start {
-            if start.elapsed() >= self.benchmark_duration {
+            let elapsed = start.elapsed();
+            let camera_positions = self.get_scenario_camera_positions();
+            
+            // Check if we need to switch camera position for multi-screenshot scenarios
+            if camera_positions.len() > 1 {
+                // Divide benchmark duration equally among camera positions
+                let duration_per_camera = self.benchmark_duration / camera_positions.len() as u32;
+                let current_camera_index = (elapsed.as_secs() / duration_per_camera.as_secs()) as usize;
+                
+                // Switch camera if needed
+                if current_camera_index != self.benchmark_camera_index && current_camera_index < camera_positions.len() {
+                    // Take screenshot before switching
+                    if let Some(screenshot_data) = self.take_screenshot() {
+                        self.benchmark_screenshots.push(screenshot_data);
+                        log::info!("Captured screenshot {} for benchmark", self.benchmark_camera_index + 1);
+                    }
+                    
+                    // Switch to new camera position
+                    self.benchmark_camera_index = current_camera_index;
+                    let (pos, yaw, pitch) = camera_positions[current_camera_index];
+                    self.camera_pos = pos;
+                    self.camera_yaw = yaw;
+                    self.camera_pitch = pitch;
+                    log::info!("Switched to camera position {} for benchmark", current_camera_index + 1);
+                }
+            }
+            
+            if elapsed >= self.benchmark_duration {
+                // Take final screenshot before ending
+                if let Some(screenshot_data) = self.take_screenshot() {
+                    self.benchmark_screenshots.push(screenshot_data);
+                    log::info!("Captured final screenshot for benchmark");
+                }
+                
                 // Benchmark complete
                 self.save_benchmark_results();
                 return false; // Stop running
             }
         }
         
-        // Take screenshot if requested
+        // Take screenshot if requested (legacy single screenshot mode)
         if let Some(frame) = self.screenshot_frame {
-            if self.frame_count == frame {
+            if self.frame_count == frame && self.benchmark_screenshots.is_empty() {
                 self.screenshot_pending = true;
             }
         }
@@ -1535,7 +1615,12 @@ impl State {
                 result.camera_rot[0],
                 result.camera_rot[1],
                 result.screenshot_path,
-                self.benchmark_screenshot.as_ref().map(|v| v.as_slice()),
+                // For multi-screenshot scenarios, save the first screenshot in the main field
+                if !self.benchmark_screenshots.is_empty() {
+                    Some(self.benchmark_screenshots[0].as_slice())
+                } else {
+                    self.benchmark_screenshot.as_ref().map(|v| v.as_slice())
+                },
                 result.render_mode,
                 result.lod_level,
                 fps_json
@@ -1544,6 +1629,68 @@ impl State {
             log::error!("Failed to insert benchmark result: {}", e);
         } else {
             log::info!("Benchmark results saved to database");
+            
+            // Save additional screenshots if we have multiple
+            if self.benchmark_screenshots.len() > 1 {
+                // Create additional screenshots table if needed
+                let create_screenshots_table = r#"
+                    CREATE TABLE IF NOT EXISTS benchmark_screenshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        benchmark_id INTEGER NOT NULL,
+                        screenshot_index INTEGER NOT NULL,
+                        screenshot_data BLOB NOT NULL,
+                        camera_pos_x REAL NOT NULL,
+                        camera_pos_y REAL NOT NULL,
+                        camera_pos_z REAL NOT NULL,
+                        camera_yaw REAL NOT NULL,
+                        camera_pitch REAL NOT NULL,
+                        FOREIGN KEY(benchmark_id) REFERENCES benchmark_results(id)
+                    )
+                "#;
+                
+                if let Err(e) = conn.execute(create_screenshots_table, []) {
+                    log::error!("Failed to create screenshots table: {}", e);
+                }
+                
+                // Get the ID of the benchmark we just inserted
+                let benchmark_id = conn.last_insert_rowid();
+                
+                // Save all screenshots
+                let camera_positions = self.get_scenario_camera_positions();
+                for (i, screenshot_data) in self.benchmark_screenshots.iter().enumerate() {
+                    let (pos, yaw, pitch) = if i < camera_positions.len() {
+                        camera_positions[i]
+                    } else {
+                        (self.camera_pos, self.camera_yaw, self.camera_pitch)
+                    };
+                    
+                    let insert_screenshot = r#"
+                        INSERT INTO benchmark_screenshots (
+                            benchmark_id, screenshot_index, screenshot_data,
+                            camera_pos_x, camera_pos_y, camera_pos_z,
+                            camera_yaw, camera_pitch
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    "#;
+                    
+                    if let Err(e) = conn.execute(
+                        insert_screenshot,
+                        params![
+                            benchmark_id,
+                            i as i32,
+                            screenshot_data.as_slice(),
+                            pos.x,
+                            pos.y,
+                            pos.z,
+                            yaw.to_degrees(),
+                            pitch.to_degrees()
+                        ],
+                    ) {
+                        log::error!("Failed to save screenshot {}: {}", i + 1, e);
+                    } else {
+                        log::info!("Saved screenshot {} of {}", i + 1, self.benchmark_screenshots.len());
+                    }
+                }
+            }
             
             // Automatically generate dashboard after saving results
             log::info!("Generating dashboard...");
