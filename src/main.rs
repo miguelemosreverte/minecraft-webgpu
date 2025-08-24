@@ -273,7 +273,7 @@ impl ChunkTextureCache {
                 bytemuck::cast_slice(&sdf_data),
                 wgpu::ImageDataLayout {
                     offset: 0,
-                    bytes_per_row: Some(self.texture_size * std::mem::size_of::<f32>() as u32),
+                    bytes_per_row: Some((self.texture_size * std::mem::size_of::<f32>() as u32)),
                     rows_per_image: Some(self.texture_size),
                 },
                 wgpu::Extent3d {
@@ -287,7 +287,7 @@ impl ChunkTextureCache {
             self.textures.insert(key, texture);
             self.texture_views.insert(key, view);
             
-            log::info!("Created and cached SDF texture for chunk ({}, {})", chunk_x, chunk_z);
+            log::info!("Generated SDF texture for chunk ({}, {})", chunk_x, chunk_z);
         }
         
         &self.texture_views[&key]
@@ -301,10 +301,6 @@ impl ChunkTextureCache {
         let world_offset_x = chunk_x as f32 * 256.0;
         let world_offset_z = chunk_z as f32 * 256.0;
         
-        log::info!("Generating SDF for chunk ({}, {}) at world offset ({}, {})", 
-                  chunk_x, chunk_z, world_offset_x, world_offset_z);
-        
-        // Use the same generation logic as the original but with chunk offset
         for z in 0..size {
             for y in 0..size {
                 for x in 0..size {
@@ -317,33 +313,10 @@ impl ChunkTextureCache {
                     
                     // Use the global terrain function with actual world coordinates
                     let height = State::get_terrain_height(world_x, world_z);
-                    let voxel_height = height.floor();
                     
-                    // Box SDF for sharp corners (matching original generate_sdf_at_resolution)
-                    if size >= 256 {
-                        // For high resolution, use box SDF
-                        let voxel_x = world_x.floor();
-                        let voxel_z = world_z.floor();
-                        
-                        // Distance to the voxel column's box
-                        let box_center_x = voxel_x + 0.5;
-                        let box_center_y = voxel_height + 0.5;
-                        let box_center_z = voxel_z + 0.5;
-                        
-                        // Compute box SDF
-                        let dx = (world_x - box_center_x).abs() - 0.5;
-                        let dy = (world_y - box_center_y).abs() - 0.5;
-                        let dz = (world_z - box_center_z).abs() - 0.5;
-                        
-                        let outside_distance = f32::min(f32::max(f32::max(dx, dy), dz), 0.0);
-                        let inside_distance = f32::max(f32::max(dx, dy), dz);
-                        
-                        data[idx] = outside_distance + inside_distance;
-                    } else {
-                        // Simple smooth SDF for lower resolutions
-                        let distance = world_y - height;
-                        data[idx] = distance;
-                    }
+                    // Simple SDF: distance to terrain surface
+                    let distance = world_y - height;
+                    data[idx] = distance;
                 }
             }
         }
@@ -617,13 +590,16 @@ impl State {
         });
         
         // Initialize chunk cache with texture array
-        // For now, just use single chunk at 256x256x256 to fix regression
-        let mut chunk_cache = ChunkTextureCache::new(256);
-        // Don't initialize array yet - first fix single chunk
-        //chunk_cache.initialize_texture_array(&device, &queue);
+        // Use 64x64x64 per chunk to fit within GPU limits (64 * 25 chunks = 1600 < 2048)
+        let mut chunk_cache = ChunkTextureCache::new(64);
+        chunk_cache.initialize_texture_array(&device, &queue);
         
-        // Use original SDF texture for now to fix regression
-        let sdf_view = &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Use chunk array texture instead of single SDF texture if available
+        let sdf_view = if let Some(array_view) = &chunk_cache.texture_array_view {
+            array_view
+        } else {
+            &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
         
         // Create bind group
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -696,8 +672,7 @@ impl State {
         
         // Initialize SDF data with test sphere
         // Initialize all SDF textures
-        // For now, generate chunk (0,0) data for the main texture
-        Self::initialize_chunk_sdf(&device, &queue, &sdf_texture, 0, 0);
+        Self::initialize_sdf_data(&device, &queue, &sdf_texture);
         Self::initialize_lod_textures(&device, &queue, &lod_textures);
         
         // Calculate camera position - 20 units above terrain at chosen x,z
@@ -870,9 +845,9 @@ impl State {
         data
     }
     
-    fn initialize_chunk_sdf(_device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, chunk_x: i32, chunk_z: i32) {
-        // Generate SDF for specific chunk
-        let data = ChunkTextureCache::generate_chunk_sdf(chunk_x, chunk_z, 256);
+    fn initialize_sdf_data(_device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+        // Generate main SDF at standard resolution
+        let data = Self::generate_sdf_at_resolution(256, "main");
         
         // Upload to texture
         queue.write_texture(
@@ -895,7 +870,7 @@ impl State {
             },
         );
         
-        log::info!("Initialized SDF texture for chunk ({}, {})", chunk_x, chunk_z);
+        log::info!("Initialized main SDF texture");
     }
     
     fn initialize_lod_textures(_device: &wgpu::Device, queue: &wgpu::Queue, lod_textures: &LODTextures) {
@@ -1044,8 +1019,12 @@ impl State {
             }
         };
         
-        // Use original resolution for now
-        let sdf_resolution = 256.0;
+        // Use the chunk array resolution if available
+        let sdf_resolution = if self.chunk_cache.texture_array.is_some() {
+            self.chunk_cache.texture_size as f32  // Should be 64.0
+        } else {
+            256.0  // Fallback to original resolution
+        };
         
         // Pack feature flags into a single float
         let mut feature_flags = 0.0;
