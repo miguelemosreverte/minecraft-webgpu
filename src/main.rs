@@ -782,7 +782,7 @@ impl State {
         
         // Apply LOD-based settings
         let (render_mode, chunk_grid_size, lod_level) = match self.forced_lod {
-            Some(LODLevel::Near) => (self.current_render_mode, 4.0, 1.0),  // High detail chunks
+            Some(LODLevel::Near) => (self.current_render_mode, 10.0, 1.0),  // High detail chunks - increased from 4.0
             Some(LODLevel::Medium) => (self.current_render_mode, 8.0, 0.5), // Medium detail
             Some(LODLevel::Far) => (self.current_render_mode, 16.0, 0.0),  // Low detail chunks
             Some(LODLevel::Auto) | None => {
