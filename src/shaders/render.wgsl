@@ -47,21 +47,6 @@ fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool
     // Convert from world position to local chunk position
     let local_pos = pos - chunk_offset;
     
-    // Check if this chunk is within our texture array bounds
-    let grid_size = 5; // Must match ChunkTextureCache::grid_size
-    let half_grid = grid_size / 2;
-    let chunk_ix = i32(chunk_x);
-    let chunk_iz = i32(chunk_z);
-    
-    // If chunk is outside our grid, return large distance
-    if (chunk_ix < -half_grid || chunk_ix > half_grid || 
-        chunk_iz < -half_grid || chunk_iz > half_grid) {
-        return 100.0;
-    }
-    
-    // Calculate chunk index in the texture array
-    let chunk_index = (chunk_iz + half_grid) * grid_size + (chunk_ix + half_grid);
-    
     // For positions outside chunk bounds, we need to handle them carefully
     // to avoid discontinuities at chunk boundaries
     let clamped_pos = clamp(local_pos, vec3<f32>(0.001), vec3<f32>(chunk_size - 0.001));
@@ -83,10 +68,8 @@ fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool
     // Use dynamic SDF resolution from uniforms
     let sdf_res = uniforms.sdf_resolution;
     
-    // Convert to texture coordinates with chunk offset in Z
-    let base_tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
-    // Add chunk offset in the Z dimension (where chunks are stacked)
-    let tex_coords = base_tex_coords + vec3<f32>(0.0, 0.0, f32(chunk_index) * sdf_res);
+    // Convert to texture coordinates
+    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
     
     if (use_smooth) {
         // Trilinear interpolation for smooth surfaces
