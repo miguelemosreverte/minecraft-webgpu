@@ -1113,10 +1113,11 @@ impl State {
         let camera_chunk_x = (self.camera_pos.x / chunk_size).floor() as i32;
         let camera_chunk_z = (self.camera_pos.z / chunk_size).floor() as i32;
         
-        // Create textures for all visible chunks (hardcoded 3x3)
+        // Create textures for all visible chunks
         let mut chunks_to_render = Vec::new();
-        for dx in -1..=1 {
-            for dz in -1..=1 {
+        let half_distance = (self.render_distance as i32) / 2;
+        for dx in -half_distance..=half_distance {
+            for dz in -half_distance..=half_distance {
                 let chunk_x = camera_chunk_x + dx;
                 let chunk_z = camera_chunk_z + dz;
                 
@@ -1132,13 +1133,14 @@ impl State {
                      chunks_to_render.len(), camera_chunk_x, camera_chunk_z);
         }
         
-        // Create a combined 3D texture for all chunks (hardcoded 3x3 = 768x256x768)
+        // Create a combined 3D texture for all chunks
+        let texture_size = self.render_distance * 256;
         let combined_texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Combined Chunks SDF"),
             size: wgpu::Extent3d {
-                width: 768,  // 3 chunks * 256
+                width: texture_size,
                 height: 256,
-                depth_or_array_layers: 768  // 3 chunks * 256
+                depth_or_array_layers: texture_size
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -1157,9 +1159,10 @@ impl State {
             let chunk_key = (*chunk_x, *chunk_z);
             if let Some(chunk_texture) = self.chunk_cache.textures.get(&chunk_key) {
                 // Calculate position in the combined texture
-                // Map chunk coordinates to texture space (center chunk is at 1,1 in 0-2 range)
-                let rel_x = (*chunk_x - camera_chunk_x + 1) as u32;
-                let rel_z = (*chunk_z - camera_chunk_z + 1) as u32;
+                // Map chunk coordinates to texture space
+                let half_distance = (self.render_distance as i32) / 2;
+                let rel_x = (*chunk_x - camera_chunk_x + half_distance) as u32;
+                let rel_z = (*chunk_z - camera_chunk_z + half_distance) as u32;
                 
                 encoder.copy_texture_to_texture(
                     wgpu::ImageCopyTexture {
@@ -1219,10 +1222,11 @@ impl State {
         // Update uniforms with the center chunk offset for the combined texture
         let uniforms = self.get_current_uniforms();
         let mut chunk_uniforms = uniforms;
-        // The combined texture represents a 3x3 grid centered at camera chunk
-        // So the "origin" of the combined texture is at (camera_chunk - 1) * 256
-        chunk_uniforms.chunk_offset_x = (camera_chunk_x - 1) as f32 * 256.0;
-        chunk_uniforms.chunk_offset_z = (camera_chunk_z - 1) as f32 * 256.0;
+        // The combined texture represents an NxN grid centered at camera chunk
+        // So the "origin" of the combined texture is at (camera_chunk - half_distance) * 256
+        let half_distance = (self.render_distance as i32) / 2;
+        chunk_uniforms.chunk_offset_x = (camera_chunk_x - half_distance) as f32 * 256.0;
+        chunk_uniforms.chunk_offset_z = (camera_chunk_z - half_distance) as f32 * 256.0;
         
         self.queue.write_buffer(
             &self.uniform_buffer,
