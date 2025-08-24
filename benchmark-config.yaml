@@ -5,23 +5,23 @@
 scenarios:
   chunk-near:
     name: "chunk-near"
-    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera"
-    description: "Hybrid rendering: Box SDF for sharp 90° corners, smooth normals for proper shading (3 camera views)"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera --render-distance 10"
+    description: "Multi-chunk rendering: 10x10 grid (100 chunks) with box SDF for sharp corners"
     
   chunk-near-enhanced:
     name: "chunk-near-enhanced"
-    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera --features ambient-occlusion,soft-shadows"
-    description: "Hybrid rendering with experimental AO and soft shadows (3 camera views)"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera --features ambient-occlusion,soft-shadows --render-distance 10"
+    description: "Multi-chunk (10x10) with experimental AO and soft shadows"
     
   chunk-far:
     name: "chunk-far"  
-    command: "cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 9 --lock-camera"
-    description: "Smooth SDF with trilinear interpolation, includes high-altitude precision test (3 camera views)"
+    command: "cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 9 --lock-camera --render-distance 10"
+    description: "Multi-chunk (10x10) with smooth SDF and trilinear interpolation"
     
   sdf:
     name: "sdf"
-    command: "cargo run --release -- --benchmark --scenario sdf --duration 6 --lock-camera"
-    description: "Continuous LOD blending: exponential decay (100m=medium, 1000m=far)"
+    command: "cargo run --release -- --benchmark --scenario sdf --duration 6 --lock-camera --render-distance 10"
+    description: "Multi-chunk (10x10) with continuous LOD blending across 100 chunks"
 
 # Example: When you start improving chunk-near visuals:
 # Change its description to: "Adding ambient occlusion and global illumination"
