@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Instant, Duration};
 use std::fs::File;
 use std::io::Write;
+use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use winit::{
     event::*,
@@ -155,6 +156,108 @@ struct LODTextures {
     detail_sdf: wgpu::Texture,      // 512x512x512 - Ultra-high for 90-degree corners
 }
 
+// Cache for per-chunk SDF textures
+struct ChunkTextureCache {
+    textures: HashMap<(i32, i32), wgpu::Texture>, // (chunk_x, chunk_z) -> texture
+    texture_views: HashMap<(i32, i32), wgpu::TextureView>,
+    texture_size: u32,
+}
+
+impl ChunkTextureCache {
+    fn new(texture_size: u32) -> Self {
+        Self {
+            textures: HashMap::new(),
+            texture_views: HashMap::new(),
+            texture_size,
+        }
+    }
+    
+    fn get_or_create(&mut self, chunk_x: i32, chunk_z: i32, device: &wgpu::Device, queue: &wgpu::Queue) -> &wgpu::TextureView {
+        let key = (chunk_x, chunk_z);
+        
+        if !self.texture_views.contains_key(&key) {
+            // Create new texture for this chunk
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("Chunk SDF ({}, {})", chunk_x, chunk_z)),
+                size: wgpu::Extent3d {
+                    width: self.texture_size,
+                    height: self.texture_size,
+                    depth_or_array_layers: self.texture_size,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            
+            // Generate SDF data for this specific chunk
+            let sdf_data = Self::generate_chunk_sdf(chunk_x, chunk_z, self.texture_size);
+            
+            // Upload to texture
+            queue.write_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&sdf_data),
+                wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some((self.texture_size * std::mem::size_of::<f32>() as u32)),
+                    rows_per_image: Some(self.texture_size),
+                },
+                wgpu::Extent3d {
+                    width: self.texture_size,
+                    height: self.texture_size,
+                    depth_or_array_layers: self.texture_size,
+                },
+            );
+            
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.textures.insert(key, texture);
+            self.texture_views.insert(key, view);
+            
+            log::info!("Generated SDF texture for chunk ({}, {})", chunk_x, chunk_z);
+        }
+        
+        &self.texture_views[&key]
+    }
+    
+    fn generate_chunk_sdf(chunk_x: i32, chunk_z: i32, size: u32) -> Vec<f32> {
+        let mut data = vec![100.0f32; (size * size * size) as usize];
+        let scale = 256.0 / size as f32;
+        
+        // Calculate world offset for this chunk
+        let world_offset_x = chunk_x as f32 * 256.0;
+        let world_offset_z = chunk_z as f32 * 256.0;
+        
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
+                    let idx = (x + y * size + z * size * size) as usize;
+                    
+                    // Convert to world coordinates for this specific chunk
+                    let world_x = world_offset_x + (x as f32) * scale;
+                    let world_y = (y as f32) * scale;
+                    let world_z = world_offset_z + (z as f32) * scale;
+                    
+                    // Use the global terrain function with actual world coordinates
+                    let height = State::get_terrain_height(world_x, world_z);
+                    
+                    // Simple SDF: distance to terrain surface
+                    let distance = world_y - height;
+                    data[idx] = distance;
+                }
+            }
+        }
+        
+        data
+    }
+}
+
 struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -170,6 +273,7 @@ struct State {
     voxel_texture: wgpu::Texture,
     sdf_sampler: wgpu::Sampler,
     lod_textures: LODTextures,
+    chunk_cache: ChunkTextureCache,  // Per-chunk SDF cache
     
     // Camera state
     camera_pos: Point3<f32>,
@@ -518,6 +622,7 @@ impl State {
             voxel_texture,
             sdf_sampler,
             lod_textures,
+            chunk_cache: ChunkTextureCache::new(256),  // 256x256x256 per chunk
             camera_pos: if let Some(pos) = &args.camera_pos {
                 Point3::new(pos[0], pos[1], pos[2])
             } else {
