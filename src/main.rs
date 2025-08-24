@@ -1091,15 +1091,35 @@ impl State {
         let output = self.surface.get_current_texture()?;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
         
-        // First test: just render chunk (0,0) with the new per-chunk system
+        // Determine which chunks to render (3x3 grid around camera)
+        let chunk_size = 256.0;
+        let camera_chunk_x = (self.camera_pos.x / chunk_size).floor() as i32;
+        let camera_chunk_z = (self.camera_pos.z / chunk_size).floor() as i32;
+        
+        // Create textures for all visible chunks
+        let mut chunks_to_render = Vec::new();
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let chunk_x = camera_chunk_x + dx;
+                let chunk_z = camera_chunk_z + dz;
+                
+                // Create chunk texture if it doesn't exist
+                self.chunk_cache.create_chunk_texture(chunk_x, chunk_z, &self.device, &self.queue);
+                chunks_to_render.push((chunk_x, chunk_z));
+            }
+        }
+        
+        // For now, still render just chunk (0,0) to test
+        // TODO: Implement proper multi-chunk rendering
         let chunk_x = 0;
         let chunk_z = 0;
-        
-        // Create chunk texture if it doesn't exist
-        self.chunk_cache.create_chunk_texture(chunk_x, chunk_z, &self.device, &self.queue);
-        
-        // Get the texture view for this chunk
         let chunk_key = (chunk_x, chunk_z);
+        
+        // Make sure chunk (0,0) exists
+        if !self.chunk_cache.texture_views.contains_key(&chunk_key) {
+            self.chunk_cache.create_chunk_texture(chunk_x, chunk_z, &self.device, &self.queue);
+        }
+        
         let chunk_texture_view = &self.chunk_cache.texture_views[&chunk_key];
         
         // Create a bind group for this chunk
