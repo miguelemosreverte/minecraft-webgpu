@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::{Instant, Duration};
 use std::fs::File;
 use std::io::Write;
-use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use winit::{
     event::*,
@@ -132,7 +131,9 @@ struct Uniforms {
     lod_level: f32,  // 0=far, 1=near, 2=detail
     sdf_resolution: f32,  // Actual resolution of the current SDF texture
     feature_flags: f32,  // Bit flags: 1=AO, 2=soft shadows
-    _padding: [f32; 3],  // Padding to match shader alignment (112 bytes total)
+    chunk_offset_x: f32,  // Current chunk X offset
+    chunk_offset_z: f32,  // Current chunk Z offset
+    _padding: f32,  // Padding to match shader alignment
 }
 
 // Performance statistics structure
@@ -156,100 +157,34 @@ struct LODTextures {
     detail_sdf: wgpu::Texture,      // 512x512x512 - Ultra-high for 90-degree corners
 }
 
-// Cache for per-chunk SDF textures
+// Per-chunk texture cache
+use std::collections::HashMap;
 struct ChunkTextureCache {
-    textures: HashMap<(i32, i32), wgpu::Texture>, // (chunk_x, chunk_z) -> texture
+    textures: HashMap<(i32, i32), wgpu::Texture>,
     texture_views: HashMap<(i32, i32), wgpu::TextureView>,
-    texture_array: Option<wgpu::Texture>, // Array texture for multiple chunks
-    texture_array_view: Option<wgpu::TextureView>,
-    texture_size: u32,
-    grid_size: i32, // How many chunks in each direction (e.g., 3x3)
+    bind_groups: HashMap<(i32, i32), wgpu::BindGroup>,
 }
 
 impl ChunkTextureCache {
-    fn new(texture_size: u32) -> Self {
+    fn new() -> Self {
         Self {
             textures: HashMap::new(),
             texture_views: HashMap::new(),
-            texture_array: None,
-            texture_array_view: None,
-            texture_size,
-            grid_size: 5, // 5x5 grid = 25 chunks total
+            bind_groups: HashMap::new(),
         }
     }
     
-    // Initialize the texture array for multiple chunks
-    fn initialize_texture_array(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let total_chunks = (self.grid_size * self.grid_size) as u32;
-        
-        // Create 3D texture array
-        let texture_array = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Chunk SDF Array"),
-            size: wgpu::Extent3d {
-                width: self.texture_size,
-                height: self.texture_size,
-                depth_or_array_layers: self.texture_size * total_chunks, // Stack chunks in depth
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        
-        // Generate SDF for each chunk in the grid
-        let half_grid = self.grid_size / 2;
-        for chunk_z in -half_grid..=half_grid {
-            for chunk_x in -half_grid..=half_grid {
-                let chunk_index = ((chunk_z + half_grid) * self.grid_size + (chunk_x + half_grid)) as u32;
-                let sdf_data = Self::generate_chunk_sdf(chunk_x, chunk_z, self.texture_size);
-                
-                // Upload to the appropriate layer in the array
-                queue.write_texture(
-                    wgpu::ImageCopyTexture {
-                        texture: &texture_array,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: chunk_index * self.texture_size,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&sdf_data),
-                    wgpu::ImageDataLayout {
-                        offset: 0,
-                        bytes_per_row: Some(self.texture_size * std::mem::size_of::<f32>() as u32),
-                        rows_per_image: Some(self.texture_size),
-                    },
-                    wgpu::Extent3d {
-                        width: self.texture_size,
-                        height: self.texture_size,
-                        depth_or_array_layers: self.texture_size,
-                    },
-                );
-                
-                log::info!("Generated SDF for chunk ({}, {}) at index {}", chunk_x, chunk_z, chunk_index);
-            }
-        }
-        
-        let view = texture_array.create_view(&wgpu::TextureViewDescriptor::default());
-        self.texture_array = Some(texture_array);
-        self.texture_array_view = Some(view);
-    }
-    
-    fn get_or_create(&mut self, chunk_x: i32, chunk_z: i32, device: &wgpu::Device, queue: &wgpu::Queue) -> &wgpu::TextureView {
+    fn create_chunk_texture(&mut self, chunk_x: i32, chunk_z: i32, device: &wgpu::Device, queue: &wgpu::Queue) {
         let key = (chunk_x, chunk_z);
         
-        if !self.texture_views.contains_key(&key) {
-            // Create new texture for this chunk
+        if !self.textures.contains_key(&key) {
+            // Create texture for this chunk
             let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(&format!("Chunk SDF ({}, {})", chunk_x, chunk_z)),
+                label: Some(&format!("Chunk ({}, {}) SDF", chunk_x, chunk_z)),
                 size: wgpu::Extent3d {
-                    width: self.texture_size,
-                    height: self.texture_size,
-                    depth_or_array_layers: self.texture_size,
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 256,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
@@ -259,8 +194,10 @@ impl ChunkTextureCache {
                 view_formats: &[],
             });
             
-            // Generate SDF data for this specific chunk
-            let sdf_data = Self::generate_chunk_sdf(chunk_x, chunk_z, self.texture_size);
+            // Generate SDF data for this chunk with world offset
+            let world_offset_x = chunk_x as f32 * 256.0;
+            let world_offset_z = chunk_z as f32 * 256.0;
+            let sdf_data = Self::generate_chunk_sdf_data(world_offset_x, world_offset_z);
             
             // Upload to texture
             queue.write_texture(
@@ -273,50 +210,55 @@ impl ChunkTextureCache {
                 bytemuck::cast_slice(&sdf_data),
                 wgpu::ImageDataLayout {
                     offset: 0,
-                    bytes_per_row: Some((self.texture_size * std::mem::size_of::<f32>() as u32)),
-                    rows_per_image: Some(self.texture_size),
+                    bytes_per_row: Some(256 * std::mem::size_of::<f32>() as u32),
+                    rows_per_image: Some(256),
                 },
                 wgpu::Extent3d {
-                    width: self.texture_size,
-                    height: self.texture_size,
-                    depth_or_array_layers: self.texture_size,
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 256,
                 },
             );
             
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            
             self.textures.insert(key, texture);
             self.texture_views.insert(key, view);
-            
-            log::info!("Generated SDF texture for chunk ({}, {})", chunk_x, chunk_z);
         }
-        
-        &self.texture_views[&key]
     }
     
-    fn generate_chunk_sdf(chunk_x: i32, chunk_z: i32, size: u32) -> Vec<f32> {
-        let mut data = vec![100.0f32; (size * size * size) as usize];
-        let scale = 256.0 / size as f32;
-        
-        // Calculate world offset for this chunk
-        let world_offset_x = chunk_x as f32 * 256.0;
-        let world_offset_z = chunk_z as f32 * 256.0;
+    fn generate_chunk_sdf_data(world_offset_x: f32, world_offset_z: f32) -> Vec<f32> {
+        // Use the EXACT same generation as the original, but with world offset
+        let size = 256;
+        let scale = 1.0; // 256/256 = 1.0
+        let mut data = vec![100.0f32; size * size * size];
         
         for z in 0..size {
             for y in 0..size {
                 for x in 0..size {
-                    let idx = (x + y * size + z * size * size) as usize;
+                    let idx = x + y * size + z * size * size;
                     
-                    // Convert to world coordinates for this specific chunk
+                    // Scale coordinates to world space WITH CHUNK OFFSET
                     let world_x = world_offset_x + (x as f32) * scale;
                     let world_y = (y as f32) * scale;
                     let world_z = world_offset_z + (z as f32) * scale;
                     
-                    // Use the global terrain function with actual world coordinates
+                    // Get terrain height at this position
                     let height = State::get_terrain_height(world_x, world_z);
+                    let voxel_height = height.floor();
                     
-                    // Simple SDF: distance to terrain surface
-                    let distance = world_y - height;
-                    data[idx] = distance;
+                    // For Near LOD (256x256x256), use the standard SDF (not detail mode)
+                    if world_y < voxel_height - 0.5 {
+                        data[idx] = -0.5;
+                    } else if world_y < voxel_height {
+                        let dist = world_y - voxel_height;
+                        data[idx] = dist;
+                    } else if world_y < voxel_height + 0.01 {
+                        data[idx] = 0.001;
+                    } else {
+                        let dist = world_y - voxel_height;
+                        data[idx] = dist.min(5.0);
+                    }
                 }
             }
         }
@@ -340,7 +282,6 @@ struct State {
     voxel_texture: wgpu::Texture,
     sdf_sampler: wgpu::Sampler,
     lod_textures: LODTextures,
-    chunk_cache: ChunkTextureCache,  // Per-chunk SDF cache
     
     // Camera state
     camera_pos: Point3<f32>,
@@ -379,6 +320,10 @@ struct State {
     // Feature flags
     enable_ambient_occlusion: bool,
     enable_soft_shadows: bool,
+    
+    // Chunk system
+    chunk_cache: ChunkTextureCache,
+    bind_group_layout: wgpu::BindGroupLayout,
 }
 
 impl State {
@@ -391,8 +336,6 @@ impl State {
                     (Point3::new(31.1, 114.0, 99.1), 3.654, 1.166),
                     // Second position: lower angle showing more chunks
                     (Point3::new(78.6, 53.3, 91.6), 3.536, 0.398),
-                    // Third position: high altitude view for testing far distance precision
-                    (Point3::new(78.61, 476.68, 91.58), 4.173, 1.559),  // 239.09° yaw = 4.173 rad, 89.38° pitch = 1.559 rad
                 ]
             },
             _ => {
@@ -473,9 +416,11 @@ impl State {
             aa_mode: 0.0,
             chunk_grid_size: 5.0,
             lod_level: 1.0, // Default to near LOD
-            sdf_resolution: 64.0, // Using smaller resolution for chunk array
+            sdf_resolution: 256.0, // Default to main texture resolution
             feature_flags: 0.0, // No features enabled by default
-            _padding: [0.0, 0.0, 0.0]
+            chunk_offset_x: 0.0,
+            chunk_offset_z: 0.0,
+            _padding: 0.0
         };
         
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -589,18 +534,6 @@ impl State {
             ],
         });
         
-        // Initialize chunk cache with texture array
-        // Use 64x64x64 per chunk to fit within GPU limits (64 * 25 chunks = 1600 < 2048)
-        let mut chunk_cache = ChunkTextureCache::new(64);
-        chunk_cache.initialize_texture_array(&device, &queue);
-        
-        // Use chunk array texture instead of single SDF texture if available
-        let sdf_view = if let Some(array_view) = &chunk_cache.texture_array_view {
-            array_view
-        } else {
-            &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        
         // Create bind group
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Uniform Bind Group"),
@@ -612,7 +545,9 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(sdf_view),
+                    resource: wgpu::BindingResource::TextureView(
+                        &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default())
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -699,7 +634,6 @@ impl State {
             voxel_texture,
             sdf_sampler,
             lod_textures,
-            chunk_cache,  // Already initialized above
             camera_pos: if let Some(pos) = &args.camera_pos {
                 Point3::new(pos[0], pos[1], pos[2])
             } else {
@@ -738,25 +672,89 @@ impl State {
             lock_camera: args.lock_camera,
             enable_ambient_occlusion: args.features.iter().any(|f| f == "ambient-occlusion"),
             enable_soft_shadows: args.features.iter().any(|f| f == "soft-shadows"),
+            chunk_cache: ChunkTextureCache::new(),
+            bind_group_layout,
         })
+    }
+    
+    fn get_current_uniforms(&self) -> Uniforms {
+        // Build camera matrix EXACTLY like in update()
+        let forward = Vector3::new(
+            self.camera_yaw.cos() * self.camera_pitch.cos(),
+            self.camera_pitch.sin(),
+            self.camera_yaw.sin() * self.camera_pitch.cos(),
+        );
+        let right = Vector3::new(
+            self.camera_yaw.sin(),
+            0.0,
+            -self.camera_yaw.cos(),
+        );
+        let up = Vector3::new(
+            -self.camera_yaw.cos() * self.camera_pitch.sin(),
+            self.camera_pitch.cos(),
+            -self.camera_yaw.sin() * self.camera_pitch.sin(),
+        );
+        
+        // Apply LOD-based settings
+        let (render_mode, chunk_grid_size, lod_level) = match self.forced_lod {
+            Some(LODLevel::Near) => (self.current_render_mode, 10.0, 1.0),
+            Some(LODLevel::Medium) => (self.current_render_mode, 8.0, 0.5),
+            Some(LODLevel::Far) => (self.current_render_mode, 16.0, 0.0),
+            Some(LODLevel::Auto) | None => {
+                let world_center = Point3::new(128.0, 64.0, 128.0);
+                let to_center = world_center - self.camera_pos;
+                let distance = (to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z).sqrt();
+                
+                const NEAR_THRESHOLD: f32 = 100.0;
+                const FAR_THRESHOLD: f32 = 1000.0;
+                
+                let lod = if distance <= NEAR_THRESHOLD {
+                    1.0
+                } else if distance >= FAR_THRESHOLD {
+                    0.0
+                } else {
+                    let t = (distance - NEAR_THRESHOLD) / (FAR_THRESHOLD - NEAR_THRESHOLD);
+                    let t = t * t * (3.0 - 2.0 * t);
+                    1.0 - t
+                };
+                
+                let chunk_size = 12.0 - lod * 8.0;
+                (self.current_render_mode, chunk_size, lod)
+            }
+        };
+        
+        let sdf_resolution = 256.0;
+        
+        let mut feature_flags = 0.0;
+        if self.enable_ambient_occlusion {
+            feature_flags += 1.0;
+        }
+        if self.enable_soft_shadows {
+            feature_flags += 2.0;
+        }
+        
+        Uniforms {
+            camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z, 0.0],
+            camera_mat_col0: [right.x, right.y, right.z, 0.0],
+            camera_mat_col1: [up.x, up.y, up.z, 0.0],
+            camera_mat_col2: [forward.x, forward.y, forward.z, 0.0],
+            resolution: [self.size.width as f32, self.size.height as f32],
+            time: self.frame_start.elapsed().as_secs_f32(),
+            render_mode,
+            aa_mode: 0.0,
+            chunk_grid_size,
+            lod_level,
+            sdf_resolution,
+            feature_flags,
+            chunk_offset_x: 0.0,
+            chunk_offset_z: 0.0,
+            _padding: 0.0,
+        }
     }
     
     // Helper function to calculate terrain height at a given x,z position
     fn get_terrain_height(x: f32, z: f32) -> f32 {
-        // Generate terrain that varies based on chunk coordinates
-        let chunk_x = (x / 256.0).floor();
-        let chunk_z = (z / 256.0).floor();
-        
-        // Keep chunk (0,0) exactly as it was originally
-        let chunk_offset = if chunk_x == 0.0 && chunk_z == 0.0 {
-            0.0  // No offset for original chunk
-        } else {
-            // Create a unique offset for other chunks
-            let chunk_seed = chunk_x * 7.0 + chunk_z * 13.0;
-            (chunk_seed * 0.1).sin() * 10.0
-        };
-        
-        32.0 + chunk_offset + // Base height with chunk variation (except for 0,0)
+        32.0 + // Base height
             8.0 * (x * 0.05).sin() * (z * 0.05).sin() +
             4.0 * (x * 0.1).sin() * (z * 0.1).cos() +
             2.0 * (x * 0.2 + z * 0.15).sin()
@@ -1019,12 +1017,9 @@ impl State {
             }
         };
         
-        // Use the chunk array resolution if available
-        let sdf_resolution = if self.chunk_cache.texture_array.is_some() {
-            self.chunk_cache.texture_size as f32  // Should be 64.0
-        } else {
-            256.0  // Fallback to original resolution
-        };
+        // Always use 256 since we're always using the main texture
+        // TODO: Implement proper texture switching for different LODs
+        let sdf_resolution = 256.0;
         
         // Pack feature flags into a single float
         let mut feature_flags = 0.0;
@@ -1048,7 +1043,9 @@ impl State {
             lod_level,
             sdf_resolution,
             feature_flags,
-            _padding: [0.0, 0.0, 0.0],
+            chunk_offset_x: 0.0,  // Will be set per chunk during rendering
+            chunk_offset_z: 0.0,  // Will be set per chunk during rendering
+            _padding: 0.0,
         };
         
         self.queue.write_buffer(
@@ -1094,6 +1091,55 @@ impl State {
         let output = self.surface.get_current_texture()?;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
         
+        // First test: just render chunk (0,0) with the new per-chunk system
+        let chunk_x = 0;
+        let chunk_z = 0;
+        
+        // Create chunk texture if it doesn't exist
+        self.chunk_cache.create_chunk_texture(chunk_x, chunk_z, &self.device, &self.queue);
+        
+        // Get the texture view for this chunk
+        let chunk_key = (chunk_x, chunk_z);
+        let chunk_texture_view = &self.chunk_cache.texture_views[&chunk_key];
+        
+        // Create a bind group for this chunk
+        let chunk_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Chunk (0,0) Bind Group"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(chunk_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sdf_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.voxel_texture.create_view(&wgpu::TextureViewDescriptor::default())
+                    ),
+                },
+            ],
+        });
+        
+        // Update uniforms with chunk offset
+        let uniforms = self.get_current_uniforms();
+        let mut chunk_uniforms = uniforms;
+        chunk_uniforms.chunk_offset_x = chunk_x as f32 * 256.0;
+        chunk_uniforms.chunk_offset_z = chunk_z as f32 * 256.0;
+        
+        self.queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::cast_slice(&[chunk_uniforms]),
+        );
+        
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Render Encoder"),
         });
@@ -1120,7 +1166,7 @@ impl State {
             });
             
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            render_pass.set_bind_group(0, &chunk_bind_group, &[]);
             render_pass.draw(0..4, 0..1);
         }
         

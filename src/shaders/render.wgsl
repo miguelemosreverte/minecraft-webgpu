@@ -14,9 +14,9 @@ struct Uniforms {
     lod_level: f32,    // 0=far, 0.5=medium, 1=near, 2=detail
     sdf_resolution: f32,  // Actual resolution of the current SDF texture
     feature_flags: f32,  // Bit-packed: 1=ambient occlusion, 2=soft shadows
-    _padding0: f32,
-    _padding1: f32,
-    _padding2: f32
+    chunk_offset_x: f32,  // Current chunk X offset in world space
+    chunk_offset_z: f32,  // Current chunk Z offset in world space
+    _padding: f32
 }
 
 struct PerformanceStats {
@@ -38,55 +38,30 @@ struct PerformanceStats {
 const WORLD_SIZE: i32 = 256;
 const VOXEL_SIZE: f32 = 1.0;
 
-// Sample SDF for a single chunk at given offset
-fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool) -> f32 {
-    // This chunk's position in world space
+// Sample SDF for the current chunk only
+fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
+    // This chunk's position in world space (chunk 0,0 for now)
     let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
-    let chunk_offset = vec3<f32>(chunk_x * chunk_size, 0.0, chunk_z * chunk_size);
+    let chunk_offset = vec3<f32>(uniforms.chunk_offset_x, 0.0, uniforms.chunk_offset_z);
     
     // Convert from world position to local chunk position
     let local_pos = pos - chunk_offset;
     
-    // Check if this chunk is within our texture array bounds
-    let grid_size = 5; // Must match ChunkTextureCache::grid_size
-    let half_grid = grid_size / 2;
-    let chunk_ix = i32(chunk_x);
-    let chunk_iz = i32(chunk_z);
-    
-    // If chunk is outside our grid, return large distance
-    if (chunk_ix < -half_grid || chunk_ix > half_grid || 
-        chunk_iz < -half_grid || chunk_iz > half_grid) {
+    // For positions outside chunk bounds, return large distance
+    if (local_pos.x < 0.0 || local_pos.x >= chunk_size ||
+        local_pos.y < 0.0 || local_pos.y >= chunk_size ||
+        local_pos.z < 0.0 || local_pos.z >= chunk_size) {
         return 100.0;
     }
     
-    // Calculate chunk index in the texture array
-    let chunk_index = (chunk_iz + half_grid) * grid_size + (chunk_ix + half_grid);
-    
-    // For positions outside chunk bounds, we need to handle them carefully
-    // to avoid discontinuities at chunk boundaries
-    let clamped_pos = clamp(local_pos, vec3<f32>(0.001), vec3<f32>(chunk_size - 0.001));
-    
-    // Calculate distance penalty for positions outside the chunk
-    var boundary_penalty = 0.0;
-    if (any(local_pos != clamped_pos)) {
-        // Add a smooth penalty based on distance from chunk boundary
-        let dist_outside = length(local_pos - clamped_pos);
-        boundary_penalty = dist_outside * 0.1; // Gentle slope instead of hard cutoff
-    }
-    
-    // Use clamped position for texture sampling
-    let sampling_pos = clamped_pos;
-    
     // Normalize to texture coordinates [0, 1]
-    let normalized_pos = sampling_pos / chunk_size;
+    let normalized_pos = local_pos / chunk_size;
     
-    // Use dynamic SDF resolution from uniforms
+    // Use dynamic SDF resolution from uniforms (256)
     let sdf_res = uniforms.sdf_resolution;
     
-    // Convert to texture coordinates with chunk offset in Z
-    let base_tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
-    // Add chunk offset in the Z dimension (where chunks are stacked)
-    let tex_coords = base_tex_coords + vec3<f32>(0.0, 0.0, f32(chunk_index) * sdf_res);
+    // Convert to texture coordinates
+    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
     
     if (use_smooth) {
         // Trilinear interpolation for smooth surfaces
@@ -111,75 +86,25 @@ fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool
         let v11 = mix(v011, v111, frac.x);
         let v0 = mix(v00, v10, frac.y);
         let v1 = mix(v01, v11, frac.y);
-        return mix(v0, v1, frac.z) + boundary_penalty;
+        return mix(v0, v1, frac.z);
     } else {
         // Nearest neighbor for sharp corners
         let coord = vec3<i32>(round(tex_coords));
         let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
-        return textureLoad(sdf_data, clamped_coord, 0).r + boundary_penalty;
+        return textureLoad(sdf_data, clamped_coord, 0).r;
     }
 }
 
 // Box SDF sampling with nearest neighbor (sharp corners for Minecraft-like appearance)
 fn sample_sdf_box(pos: vec3<f32>) -> f32 {
-    let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
-    let chunk_coord = floor(pos / chunk_size);
-    let half_grid = i32(uniforms.chunk_grid_size) / 2;
-    
-    // Fast path for single chunk in center
-    let local_in_chunk = pos - chunk_coord * chunk_size;
-    if (all(local_in_chunk > vec3<f32>(8.0)) && all(local_in_chunk < vec3<f32>(chunk_size - 8.0))) {
-        let cx = i32(chunk_coord.x);
-        let cz = i32(chunk_coord.z);
-        if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
-            return sample_sdf_chunk(pos, chunk_coord.x, chunk_coord.z, false);
-        }
-    }
-    
-    // Near boundaries - sample neighbors  
-    var min_dist = 100.0;
-    for (var dx = -1; dx <= 1; dx++) {
-        for (var dz = -1; dz <= 1; dz++) {
-            let cx = i32(chunk_coord.x) + dx;
-            let cz = i32(chunk_coord.z) + dz;
-            if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
-                let dist = sample_sdf_chunk(pos, f32(cx), f32(cz), false);
-                min_dist = min(min_dist, dist);
-            }
-        }
-    }
-    return min_dist;
+    // Since we're rendering one chunk at a time, just sample from current chunk
+    return sample_sdf_chunk(pos, false);
 }
 
 // Smooth SDF sampling with trilinear interpolation
 fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
-    let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
-    let chunk_coord = floor(pos / chunk_size);
-    let half_grid = i32(uniforms.chunk_grid_size) / 2;
-    
-    // Fast path for single chunk in center
-    let local_in_chunk = pos - chunk_coord * chunk_size;
-    if (all(local_in_chunk > vec3<f32>(8.0)) && all(local_in_chunk < vec3<f32>(chunk_size - 8.0))) {
-        let cx = i32(chunk_coord.x);
-        let cz = i32(chunk_coord.z);
-        if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
-            return sample_sdf_chunk(pos, chunk_coord.x, chunk_coord.z, true);
-        }
-    }
-    
-    // Near boundaries - sample neighbors  
-    var min_dist = 100.0;
-    for (var dx = -1; dx <= 1; dx++) {
-        for (var dz = -1; dz <= 1; dz++) {
-            let cx = i32(chunk_coord.x) + dx;
-            let cz = i32(chunk_coord.z) + dz;
-            if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
-                let dist = sample_sdf_chunk(pos, f32(cx), f32(cz), true);
-                min_dist = min(min_dist, dist);
-            }
-        }
-    }
-    return min_dist;
+    // Since we're rendering one chunk at a time, just sample from current chunk
+    return sample_sdf_chunk(pos, true);
 }
 
 // Main SDF sampling function with continuous LOD blending
