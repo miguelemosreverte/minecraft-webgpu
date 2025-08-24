@@ -1,33 +1,29 @@
 # Benchmark Configuration
-# This file controls how benchmarks are grouped and displayed
-# Update the 'version' when starting a new experiment
-
-version: "v1-baseline"
-description: "Baseline performance with correct LOD rendering"
+# Each scenario has its own description explaining what's currently being tested
+# Update the description when you start working on something new for that scenario
 
 scenarios:
   chunk-near:
-    command: "cargo run --release -- --benchmark --scenario chunk-near --duration 6 --lock-camera"
-    description: "Near LOD with detailed voxel rendering"
-    tags:
-      - "baseline"
-      - "near-lod"
+    name: "chunk-near"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 6 --lock-camera"
+    description: "Hybrid rendering: Box SDF for sharp 90° corners, smooth normals for proper shading"
+    
+  chunk-near-enhanced:
+    name: "chunk-near-enhanced"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 6 --lock-camera --features ambient-occlusion,soft-shadows"
+    description: "Hybrid rendering with experimental AO and soft shadows"
     
   chunk-far:
-    command: "cargo run --release -- --benchmark --scenario chunk-far --duration 6 --lock-camera"
-    description: "Far LOD with simplified rendering"
-    tags:
-      - "baseline"
-      - "far-lod"
+    name: "chunk-far"  
+    command: "cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 6 --lock-camera"
+    description: "Smooth SDF with trilinear interpolation for both geometry and normals"
     
   sdf:
+    name: "sdf"
     command: "cargo run --release -- --benchmark --scenario sdf --duration 6 --lock-camera"
-    description: "Pure SDF rendering mode"
-    tags:
-      - "baseline"
-      - "sdf-mode"
+    description: "Continuous LOD blending: exponential decay (100m=medium, 1000m=far)"
 
-# When you want to start a new experiment (e.g., improving chunk-near visuals):
-# 1. Change 'version' to something like "v2-improved-visuals"
-# 2. Update the relevant scenario descriptions
-# 3. All subsequent runs will be grouped under the new version
+# Example: When you start improving chunk-near visuals:
+# Change its description to: "Adding ambient occlusion and global illumination"
+# All subsequent chunk-near runs will be grouped under that new description
+# Meanwhile, chunk-far and sdf keep their own independent descriptions

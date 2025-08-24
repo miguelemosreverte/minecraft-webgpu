@@ -64,6 +64,10 @@ struct Args {
     /// Lock camera position and rotation during benchmark (for automated runs)
     #[arg(long)]
     lock_camera: bool,
+    
+    /// Feature flags (comma-separated, e.g., "ambient-occlusion,soft-shadows")
+    #[arg(long, value_delimiter = ',')]
+    features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -126,6 +130,8 @@ struct Uniforms {
     chunk_grid_size: f32,
     lod_level: f32,  // 0=far, 1=near, 2=detail
     sdf_resolution: f32,  // Actual resolution of the current SDF texture
+    feature_flags: f32,  // Bit flags: 1=AO, 2=soft shadows
+    _padding: [f32; 3],  // Padding to match shader alignment (112 bytes total)
 }
 
 // Performance statistics structure
@@ -196,6 +202,10 @@ struct State {
     // CLI flags
     save_screenshots: bool,
     lock_camera: bool,
+    
+    // Feature flags
+    enable_ambient_occlusion: bool,
+    enable_soft_shadows: bool,
 }
 
 impl State {
@@ -271,6 +281,8 @@ impl State {
             chunk_grid_size: 5.0,
             lod_level: 1.0, // Default to near LOD
             sdf_resolution: 256.0, // Default to main texture resolution
+            feature_flags: 0.0, // No features enabled by default
+            _padding: [0.0, 0.0, 0.0]
         };
         
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -518,6 +530,8 @@ impl State {
             current_render_mode: args.render_mode.unwrap_or(0.0),
             save_screenshots: args.save_screenshots,
             lock_camera: args.lock_camera,
+            enable_ambient_occlusion: args.features.iter().any(|f| f == "ambient-occlusion"),
+            enable_soft_shadows: args.features.iter().any(|f| f == "soft-shadows"),
         })
     }
     
@@ -745,31 +759,31 @@ impl State {
                 let to_center = world_center - self.camera_pos;
                 let distance = (to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z).sqrt();
                 
-                // Define distance thresholds for LOD transitions
-                const NEAR_DISTANCE: f32 = 50.0;   // Full near LOD within this distance
-                const FAR_DISTANCE: f32 = 150.0;   // Full far LOD beyond this distance
+                // Smart LOD system: Fixed near camera, continuous far away
+                // This prevents flickering when close to terrain
+                const NEAR_THRESHOLD: f32 = 100.0;  // Within 100m: always near LOD
+                const FAR_THRESHOLD: f32 = 1000.0;  // Beyond 1000m: always far LOD
                 
-                // Calculate LOD level with smooth transitions
-                let lod = if distance <= NEAR_DISTANCE {
-                    1.0  // Full near LOD (sharp corners)
-                } else if distance >= FAR_DISTANCE {
-                    0.0  // Full far LOD (smooth surfaces)
+                let lod = if distance <= NEAR_THRESHOLD {
+                    // Close to camera: always use near LOD (no flickering)
+                    1.0
+                } else if distance >= FAR_THRESHOLD {
+                    // Very far: always use far LOD
+                    0.0
                 } else {
-                    // Smooth blend between near and far based on distance
-                    // Maps distance range [NEAR_DISTANCE, FAR_DISTANCE] to LOD range [1.0, 0.0]
-                    1.0 - ((distance - NEAR_DISTANCE) / (FAR_DISTANCE - NEAR_DISTANCE))
+                    // Middle distance (100m-1000m): smooth transition
+                    // This only affects distant terrain where flickering isn't noticeable
+                    let t = (distance - NEAR_THRESHOLD) / (FAR_THRESHOLD - NEAR_THRESHOLD);
+                    // Apply smoothstep for nicer transition
+                    let t = t * t * (3.0 - 2.0 * t);
+                    1.0 - t
                 };
                 
-                // Adjust chunk grid size based on distance
-                let chunk_size = if distance < NEAR_DISTANCE {
-                    4.0  // High detail chunks for near view
-                } else if distance > FAR_DISTANCE {
-                    12.0  // Low detail chunks for far view
-                } else {
-                    // Smooth transition of chunk size
-                    let t = (distance - NEAR_DISTANCE) / (FAR_DISTANCE - NEAR_DISTANCE);
-                    4.0 + t * 8.0  // Interpolate from 4 to 12
-                };
+                // Continuous chunk size adjustment based on LOD
+                // Near (LOD=1.0): chunk_size = 4.0
+                // Far (LOD=0.0): chunk_size = 12.0
+                // Use inverse of LOD for chunk size (smaller chunks when closer)
+                let chunk_size = 12.0 - lod * 8.0;
                 
                 (self.current_render_mode, chunk_size, lod)
             }
@@ -778,6 +792,15 @@ impl State {
         // Always use 256 since we're always using the main texture
         // TODO: Implement proper texture switching for different LODs
         let sdf_resolution = 256.0;
+        
+        // Pack feature flags into a single float
+        let mut feature_flags = 0.0;
+        if self.enable_ambient_occlusion {
+            feature_flags += 1.0;
+        }
+        if self.enable_soft_shadows {
+            feature_flags += 2.0;
+        }
         
         let uniforms = Uniforms {
             camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z, 0.0],
@@ -791,6 +814,8 @@ impl State {
             chunk_grid_size,
             lod_level,
             sdf_resolution,
+            feature_flags,
+            _padding: [0.0, 0.0, 0.0],
         };
         
         self.queue.write_buffer(
@@ -1281,6 +1306,28 @@ impl State {
                     }
                     PhysicalKey::Code(KeyCode::Enter) if is_pressed => {
                         self.save_camera_transform();
+                        true
+                    }
+                    PhysicalKey::Code(KeyCode::KeyL) if is_pressed => {
+                        // Cycle through LOD modes: Auto -> Near -> Far -> Auto
+                        self.forced_lod = match self.forced_lod {
+                            Some(LODLevel::Near) => Some(LODLevel::Far),
+                            Some(LODLevel::Far) => None,  // Back to auto
+                            None => Some(LODLevel::Near),
+                            _ => None,  // Medium not used in cycle
+                        };
+                        
+                        let mode_str = match self.forced_lod {
+                            Some(LODLevel::Near) => "Near (sharp corners)",
+                            Some(LODLevel::Far) => "Far (smooth corners)",
+                            None => "Auto (distance-based)",
+                            _ => "Unknown",
+                        };
+                        log::info!("LOD Mode: {}", mode_str);
+                        println!("═══════════════════════════════════════════════════════════════");
+                        println!("🎮 LOD Mode: {}", mode_str);
+                        println!("   Press L to cycle through modes");
+                        println!("═══════════════════════════════════════════════════════════════");
                         true
                     }
                     _ => false,

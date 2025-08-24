@@ -13,6 +13,10 @@ struct Uniforms {
     chunk_grid_size: f32,
     lod_level: f32,    // 0=far, 0.5=medium, 1=near, 2=detail
     sdf_resolution: f32,  // Actual resolution of the current SDF texture
+    feature_flags: f32,  // Bit-packed: 1=ambient occlusion, 2=soft shadows
+    _padding0: f32,
+    _padding1: f32,
+    _padding2: f32
 }
 
 struct PerformanceStats {
@@ -100,34 +104,75 @@ fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
     return mix(v0, v1, frac.z);
 }
 
-// Main SDF sampling function that switches based on LOD level
+// Main SDF sampling function with continuous LOD blending
 fn sample_sdf(pos: vec3<f32>) -> f32 {
-    // lod_level: 0=far (smooth), 1=near (sharp), 0.5=medium (blend)
-    if (uniforms.lod_level >= 0.75) {
-        // Near LOD: Use box SDF for sharp 90-degree corners
-        return sample_sdf_box(pos);
-    } else if (uniforms.lod_level <= 0.25) {
-        // Far LOD: Use smooth interpolation for performance
-        return sample_sdf_smooth(pos);
-    } else {
-        // Medium LOD: Blend between box and smooth
-        let box_value = sample_sdf_box(pos);
-        let smooth_value = sample_sdf_smooth(pos);
-        let blend_factor = (uniforms.lod_level - 0.25) / 0.5; // Normalize to 0-1
-        return mix(smooth_value, box_value, blend_factor);
-    }
+    // Continuous LOD blending:
+    // lod_level: 0.0 = pure smooth (far), 1.0 = pure box (near)
+    // Smooth transition across entire range for seamless LOD changes
+    
+    let smooth_value = sample_sdf_smooth(pos);
+    let box_value = sample_sdf_box(pos);
+    
+    // Use smoothstep for even smoother transitions
+    let blend_factor = smoothstep(0.0, 1.0, uniforms.lod_level);
+    
+    return mix(smooth_value, box_value, blend_factor);
 }
 
 fn get_normal(p: vec3<f32>) -> vec3<f32> {
-    // Use smaller epsilon for box SDF to get sharper normals
-    let eps = select(0.01, 0.005, uniforms.lod_level >= 0.75);
+    // For box SDF (near LOD), use smooth sampling for normal calculation
+    // to avoid discontinuities that break lighting
+    let eps = 0.01;
     let h = vec2<f32>(eps, 0.0);
     
+    // Always use smooth sampling for normals regardless of LOD
+    // This ensures proper shading even with box SDF rendering
     return normalize(vec3<f32>(
-        sample_sdf(p + h.xyy) - sample_sdf(p - h.xyy),
-        sample_sdf(p + h.yxy) - sample_sdf(p - h.yxy),
-        sample_sdf(p + h.yyx) - sample_sdf(p - h.yyx)
+        sample_sdf_smooth(p + h.xyy) - sample_sdf_smooth(p - h.xyy),
+        sample_sdf_smooth(p + h.yxy) - sample_sdf_smooth(p - h.yxy),
+        sample_sdf_smooth(p + h.yyx) - sample_sdf_smooth(p - h.yyx)
     ));
+}
+
+// Ambient occlusion using multiple SDF samples
+fn calculate_ao(pos: vec3<f32>, normal: vec3<f32>) -> f32 {
+    var ao = 0.0;
+    let steps = 5;
+    let step_size = 0.5;  // Larger step size for less aggressive AO
+    
+    for (var i = 1; i <= steps; i++) {
+        let sample_dist = f32(i) * step_size;
+        let sample_pos = pos + normal * sample_dist;
+        let sdf_dist = sample_sdf(sample_pos);
+        ao += saturate((sample_dist - sdf_dist) / sample_dist);
+    }
+    
+    return 1.0 - saturate(ao * 0.05);  // Very subtle AO effect
+}
+
+// Soft shadows using ray marching toward light
+fn calculate_soft_shadow(ro: vec3<f32>, rd: vec3<f32>, min_t: f32, max_t: f32) -> f32 {
+    var shadow = 1.0;
+    var t = min_t;
+    let k = 16.0; // Higher = softer shadows (was 8.0)
+    
+    for (var i = 0u; i < 24u; i++) {  // Fewer iterations for performance
+        let p = ro + rd * t;
+        let d = sample_sdf(p);
+        
+        if (d < 0.001) {
+            return 0.5; // In shadow but still quite bright
+        }
+        
+        shadow = min(shadow, k * d / t);
+        t += clamp(d, 0.05, 0.5);  // Larger steps for performance
+        
+        if (t > max_t) {
+            break;
+        }
+    }
+    
+    return saturate(shadow);
 }
 
 struct RayResult {
@@ -260,12 +305,34 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
         let hit_pos = ro + rd * result.t;
         let normal = get_normal(hit_pos);
         
-        // Simple lighting
+        // Check feature flags
+        let enable_ao = (i32(uniforms.feature_flags) & 1) != 0;
+        let enable_shadows = (i32(uniforms.feature_flags) & 2) != 0;
+        
+        // Lighting setup
         let light_dir = normalize(vec3<f32>(1.0, 2.0, 3.0));
         let ndl = max(dot(normal, light_dir), 0.0);
-        let ambient = 0.3;
-        let diffuse = 0.7;
-        let light = ambient + diffuse * ndl;
+        var ambient = 0.3;  // Original baseline value
+        var diffuse = 0.7;  // Original baseline value
+        
+        // Calculate basic lighting (same as original)
+        var light = ambient + diffuse * ndl;
+        
+        // Only modify lighting if features are enabled
+        if (enable_ao) {
+            let ao = calculate_ao(hit_pos, normal);
+            // Very subtle AO effect
+            light *= (0.9 + 0.1 * ao); // 90-100% of original light
+        }
+        
+        if (enable_shadows && ndl > 0.0) {
+            // Cast shadow ray from slightly above surface to avoid self-intersection
+            let shadow_origin = hit_pos + normal * 0.01;
+            let max_shadow_dist = f32(WORLD_SIZE) * VOXEL_SIZE;
+            let shadow = calculate_soft_shadow(shadow_origin, light_dir, 0.1, max_shadow_dist);
+            // Shadows only affect the diffuse component
+            light = ambient + diffuse * ndl * shadow;
+        }
         
         // Height-based coloring
         let height = hit_pos.y / (f32(WORLD_SIZE) * VOXEL_SIZE);
