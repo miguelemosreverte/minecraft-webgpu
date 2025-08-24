@@ -47,14 +47,23 @@ fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool
     // Convert from world position to local chunk position
     let local_pos = pos - chunk_offset;
     
-    // Check if position is outside chunk bounds
-    if (any(local_pos < vec3<f32>(0.0)) || any(local_pos >= vec3<f32>(chunk_size))) {
-        // Outside chunk bounds - return large distance
-        return 100.0;
+    // For positions outside chunk bounds, we need to handle them carefully
+    // to avoid discontinuities at chunk boundaries
+    let clamped_pos = clamp(local_pos, vec3<f32>(0.001), vec3<f32>(chunk_size - 0.001));
+    
+    // Calculate distance penalty for positions outside the chunk
+    var boundary_penalty = 0.0;
+    if (any(local_pos != clamped_pos)) {
+        // Add a smooth penalty based on distance from chunk boundary
+        let dist_outside = length(local_pos - clamped_pos);
+        boundary_penalty = dist_outside * 0.1; // Gentle slope instead of hard cutoff
     }
     
+    // Use clamped position for texture sampling
+    let sampling_pos = clamped_pos;
+    
     // Normalize to texture coordinates [0, 1]
-    let normalized_pos = local_pos / chunk_size;
+    let normalized_pos = sampling_pos / chunk_size;
     
     // Use dynamic SDF resolution from uniforms
     let sdf_res = uniforms.sdf_resolution;
@@ -85,12 +94,12 @@ fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool
         let v11 = mix(v011, v111, frac.x);
         let v0 = mix(v00, v10, frac.y);
         let v1 = mix(v01, v11, frac.y);
-        return mix(v0, v1, frac.z);
+        return mix(v0, v1, frac.z) + boundary_penalty;
     } else {
         // Nearest neighbor for sharp corners
         let coord = vec3<i32>(round(tex_coords));
         let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
-        return textureLoad(sdf_data, clamped_coord, 0).r;
+        return textureLoad(sdf_data, clamped_coord, 0).r + boundary_penalty;
     }
 }
 

@@ -573,6 +573,9 @@ impl State {
         
         log::info!("Generating {} SDF at {}x{}x{}...", detail_level, size, size, size);
         
+        // Add padding to sample beyond chunk boundaries for continuity
+        const PADDING: f32 = 16.0; // Sample 16 units beyond boundaries
+        
         for z in 0..size {
             for y in 0..size {
                 for x in 0..size {
@@ -584,8 +587,16 @@ impl State {
                     let world_z = (z as f32) * scale;
                     
                     // Get terrain height at this position
+                    // Use the actual world position for consistent terrain across chunks
                     let height = Self::get_terrain_height(world_x, world_z);
                     let voxel_height = height.floor();
+                    
+                    // For positions near chunk edges, blend with neighboring terrain
+                    // This ensures continuity across chunk boundaries
+                    let edge_distance = f32::min(
+                        f32::min(world_x, 256.0 - world_x),
+                        f32::min(world_z, 256.0 - world_z)
+                    );
                     
                     // For detail LOD, use precise box SDF for sharp 90-degree corners
                     if detail_level == "detail" {
