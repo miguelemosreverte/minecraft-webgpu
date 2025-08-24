@@ -1,22 +1,22 @@
 # Camera Transform
-**Timestamp:** 2025-08-24 14:43:15
+**Timestamp:** 2025-08-24 21:18:44
 
 ## Position
 - **X:** 78.61
-- **Y:** 53.32
+- **Y:** 476.68
 - **Z:** 91.58
 
 ## Rotation
-- **Yaw:** 202.48°
-- **Pitch:** 22.80°
+- **Yaw:** 239.09°
+- **Pitch:** 89.38°
 
 ## Look Target (10 units forward)
-- **X:** 70.10
-- **Y:** 57.20
-- **Z:** 88.06
+- **X:** 78.55
+- **Y:** 486.68
+- **Z:** 91.49
 
 ## Additional Info
-- **FPS:** 42.3
-- **Forward Vector:** (-0.852, 0.388, -0.353)
+- **FPS:** 68.4
+- **Forward Vector:** (-0.006, 1.000, -0.009)
 
 ---

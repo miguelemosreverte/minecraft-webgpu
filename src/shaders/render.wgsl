@@ -287,7 +287,8 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
         // Hit detection with adaptive threshold
         // For box SDF (near LOD), use tighter threshold for sharp edges
         let base_threshold = select(0.0005, 0.0001, uniforms.lod_level >= 0.75);
-        let threshold = base_threshold + t * 0.000001;
+        // Increase threshold with distance to handle precision issues
+        let threshold = base_threshold + t * 0.00001;
         if (abs(d) < threshold) {
             result.t = t;
             return result;
@@ -308,9 +309,12 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
             if (abs(d) < 0.5) {
                 step_mult = 0.7;
             } else if (t > max_dist * 0.3) {
-                step_mult = 1.8;  // Much more aggressive when far
+                // Be more conservative at far distances to avoid precision issues
+                step_mult = 1.4;  // Reduced from 1.8 to avoid overshooting
             }
-            step_size = max(abs(d) * step_mult, 0.002);
+            // Increase minimum step size at far distances to avoid precision issues
+            let min_step = 0.002 + t * 0.00001;  // Gradually increase min step with distance
+            step_size = max(abs(d) * step_mult, min_step);
         }
         
         t = t + step_size;
