@@ -5,18 +5,18 @@
 scenarios:
   chunk-near:
     name: "chunk-near"
-    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 6 --lock-camera"
-    description: "Hybrid rendering: Box SDF for sharp 90° corners, smooth normals for proper shading"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera"
+    description: "Hybrid rendering: Box SDF for sharp 90° corners, smooth normals for proper shading (3 camera views)"
     
   chunk-near-enhanced:
     name: "chunk-near-enhanced"
-    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 6 --lock-camera --features ambient-occlusion,soft-shadows"
-    description: "Hybrid rendering with experimental AO and soft shadows"
+    command: "cargo run --release -- --benchmark --scenario chunk-near --lod near --duration 9 --lock-camera --features ambient-occlusion,soft-shadows"
+    description: "Hybrid rendering with experimental AO and soft shadows (3 camera views)"
     
   chunk-far:
     name: "chunk-far"  
-    command: "cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 6 --lock-camera"
-    description: "Smooth SDF with trilinear interpolation for both geometry and normals"
+    command: "cargo run --release -- --benchmark --scenario chunk-far --lod far --duration 9 --lock-camera"
+    description: "Smooth SDF with trilinear interpolation, includes high-altitude precision test (3 camera views)"
     
   sdf:
     name: "sdf"

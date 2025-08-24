@@ -220,6 +220,8 @@ impl State {
                     (Point3::new(31.1, 114.0, 99.1), 3.654, 1.166),
                     // Second position: lower angle showing more chunks
                     (Point3::new(78.6, 53.3, 91.6), 3.536, 0.398),
+                    // Third position: high altitude view for testing far distance precision
+                    (Point3::new(78.61, 476.68, 91.58), 4.173, 1.559),  // 239.09° yaw = 4.173 rad, 89.38° pitch = 1.559 rad
                 ]
             },
             _ => {
