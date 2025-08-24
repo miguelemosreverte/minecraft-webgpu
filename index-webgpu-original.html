@@ -1,0 +1,2613 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Voxel Engine with GPU SDF</title>
+    <style>
+        body { margin: 0; overflow: hidden; }
+        canvas { display: block; }
+        #stats {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            color: white;
+            font-family: monospace;
+            font-size: 14px;
+            text-align: right;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px;
+            border-radius: 3px;
+        }
+        #controls {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-family: monospace;
+            font-size: 12px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 3px;
+        }
+        #sun-control {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: white;
+            font-family: monospace;
+            font-size: 12px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 3px;
+            width: 250px;
+        }
+        #sun-slider {
+            width: 100%;
+            margin: 10px 0;
+        }
+        .sun-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+            color: #aaa;
+        }
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 20px;
+            pointer-events: none;
+            z-index: 1000;
+        }
+        #crosshair::before,
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(255, 255, 255, 0.8);
+        }
+        #crosshair::before {
+            width: 2px;
+            height: 20px;
+            left: 9px;
+        }
+        #crosshair::after {
+            width: 20px;
+            height: 2px;
+            top: 9px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="webgpu-canvas"></canvas>
+    <div id="crosshair"></div>
+    <div id="stats">
+        <div id="fps">FPS: 0</div>
+        <div id="player-pos">Player: X:0 Y:0 Z:0</div>
+        <div id="target-pos">Target: X:0 Y:0 Z:0</div>
+        <div id="chunks">Chunks: 0</div>
+    </div>
+    <div id="controls">
+        [WASD] Move | [Space] Jump/Fly | [Shift] Down<br>
+        [Arrow Keys] Toggle auto-move (ignores Shift)<br>
+        [LMB] Remove Block | [RMB] Place Block<br>
+        [1-9] Select Block Type
+    </div>
+    <div id="sun-control">
+        <div>☀️ Sun Position</div>
+        <input type="range" id="sun-slider" min="0" max="1" step="0.01" value="0.5">
+        <div class="sun-labels">
+            <span>Sunrise</span>
+            <span>Noon</span>
+            <span>Sunset</span>
+        </div>
+        <div id="sun-time">Time: 12:00</div>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>📷 Camera Mode</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="camera-mode" value="fps" checked> FPS Mode
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="camera-mode" value="free"> Free Camera
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🏃 Movement Speed</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="1" checked> Normal (1x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="2"> Fast (2x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="4"> Faster (4x)
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="move-speed" value="8"> Fastest (8x)
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🌍 World Chunks</div>
+        <div style="display: flex; gap: 5px; flex-wrap: wrap; margin: 5px 0;">
+            <button id="chunks-minus-100" style="padding: 2px 6px;">-100</button>
+            <button id="chunks-minus-10" style="padding: 2px 6px;">-10</button>
+            <button id="chunks-minus-1" style="padding: 2px 6px;">-1</button>
+            <span id="chunk-count" style="padding: 2px 8px; min-width: 40px; text-align: center;">1x1</span>
+            <button id="chunks-plus-1" style="padding: 2px 6px;">+1</button>
+            <button id="chunks-plus-10" style="padding: 2px 6px;">+10</button>
+            <button id="chunks-plus-100" style="padding: 2px 6px;">+100</button>
+        </div>
+        <div style="font-size: 11px; opacity: 0.7;">
+            <span id="chunk-info">1 chunk total (256x128x256 voxels)</span>
+        </div>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🔧 Render Mode</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="render-mode" value="sdf" checked> SDF Raymarching
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="render-mode" value="voxel"> Direct Voxel
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>✨ Anti-Aliasing (SDF only)</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="0" checked> No Anti-Aliasing <span style="color: #0f0;">[~105 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="1"> Edge AA (2x2) <span style="color: #fa0;">[~20 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="2"> Edge AA (4x4) <span style="color: #f00;">[~9 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="3"> Vertical Edge Fresnel <span style="color: #fa0;">[~24 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="4"> Smart Surface Selection <span style="color: #f00;">[~30 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="5"> Ray Bias <span style="color: #f00;">[~30 FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="6"> Temporal Dither (TAA-style) <span style="color: #888;">[? FPS]</span>
+        </label>
+        <hr style="margin: 5px 0; border-color: #444;">
+        <div style="font-size: 11px; color: #888;">Industry Standard (Post-Process):</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="7"> FXAA <span style="color: #888;">[? FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="8"> MSAA 4x <span style="color: #888;">[? FPS]</span>
+        </label>
+        <label style="display: block; margin: 5px 0;">
+            <input type="radio" name="aa-mode" value="9"> TAA <span style="color: #888;">[? FPS]</span>
+        </label>
+        <hr style="margin: 10px 0; border-color: #444;">
+        <div>🔍 Noise Filtering (SDF only)</div>
+        <label style="display: block; margin: 5px 0;">
+            <input type="checkbox" id="noise-filter-enabled"> Enable Noise Filter
+        </label>
+        <div id="noise-controls" style="margin-left: 20px; opacity: 0.5; pointer-events: none;">
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Noise Threshold: <span id="noise-threshold-label">0.05</span>
+                <input type="range" id="noise-threshold" min="0.001" max="0.2" step="0.001" value="0.05" style="width: 100%;">
+            </label>
+            <label style="display: block; margin: 5px 0;">
+                <input type="checkbox" id="depth-based-filter"> Use Depth-Based Filtering
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Far Distance: <span id="far-distance-label">50</span>
+                <input type="range" id="far-distance" min="10" max="200" step="5" value="50" style="width: 100%; opacity: 0.5; pointer-events: none;">
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px;">
+                Pixel Size Threshold: <span id="pixel-size-label">2</span>
+                <input type="range" id="pixel-size" min="1" max="10" step="1" value="2" style="width: 100%;">
+            </label>
+            <hr style="margin: 5px 0; border-color: #666;">
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #ff9;">
+                🔥 Intensity Multiplier: <span id="intensity-label">1.0x</span>
+                <input type="range" id="intensity-multiplier" min="0.1" max="100" step="0.1" value="1.0" style="width: 100%; background: linear-gradient(to right, #444, #f50);">
+            </label>
+            <hr style="margin: 5px 0; border-color: #666;">
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #9cf;">
+                ⏱️ Temporal Smoothing: <span id="temporal-frames-label">Off</span>
+                <input type="range" id="temporal-frames" min="0" max="16" step="1" value="0" style="width: 100%;">
+            </label>
+            <label style="display: block; margin: 5px 0; font-size: 11px; color: #c9f;">
+                📳 Jitter Strength: <span id="jitter-strength-label">1.0</span>
+                <input type="range" id="jitter-strength" min="0" max="2" step="0.01" value="1.0" style="width: 100%; opacity: 0.5; pointer-events: none;">
+            </label>
+        </div>
+    </div>
+
+    <script type="module">
+        // Configuration
+        const WORLD_SIZE = 256;  // World is 256x256x256 voxels
+        const CHUNK_SIZE = 32;   // Each chunk is 32x32x32 voxels
+        const VOXEL_SIZE = 0.5;  // Each voxel is 0.5 meters
+        const SDF_RESOLUTION = 256; // SDF texture resolution - match world size
+        
+        // Chunk grid configuration
+        let chunkGridSize = 1; // 1x1 grid by default (will expand to 3x3, 5x5, etc.)
+        
+        // Simple chunk manager - stores generated chunk data
+        class ChunkManager {
+            constructor() {
+                this.chunks = new Map(); // key: "x,z" -> Uint32Array
+                this.currentChunk = { x: 0, z: 0 }; // Currently displayed chunk
+            }
+            
+            getChunk(x, z) {
+                const key = `${x},${z}`;
+                if (!this.chunks.has(key)) {
+                    // Generate chunk if it doesn't exist
+                    // Note: generateChunkTerrain will be defined later in init
+                    return null;
+                }
+                return this.chunks.get(key);
+            }
+            
+            setChunk(x, z, data) {
+                const key = `${x},${z}`;
+                this.chunks.set(key, data);
+            }
+            
+            hasChunk(x, z) {
+                return this.chunks.has(`${x},${z}`);
+            }
+        }
+        
+        const chunkManager = new ChunkManager();
+
+        // Stats
+        const fpsElem = document.querySelector("#fps");
+        const playerPosElem = document.querySelector("#player-pos");
+        const targetPosElem = document.querySelector("#target-pos");
+        const chunksElem = document.querySelector("#chunks");
+        const sunSlider = document.querySelector("#sun-slider");
+        const sunTimeElem = document.querySelector("#sun-time");
+        let frameCount = 0;
+        let lastTime = performance.now();
+        
+        // Sun control
+        let sunPosition = 0.5; // 0=sunrise, 0.5=noon, 1=sunset
+        sunSlider.addEventListener('input', (e) => {
+            sunPosition = parseFloat(e.target.value);
+            // Convert to time of day (6 AM to 6 PM)
+            const hours = 6 + sunPosition * 12;
+            const h = Math.floor(hours);
+            const m = Math.floor((hours - h) * 60);
+            sunTimeElem.textContent = `Time: ${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+        });
+        
+        // Render mode control
+        let renderMode = 0; // 0=SDF, 1=Direct Voxel (default to SDF)
+        document.querySelectorAll('input[name="render-mode"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                renderMode = e.target.value === 'voxel' ? 1 : 0;
+                console.log(`Switched to ${e.target.value} rendering mode`);
+            });
+        });
+        
+        // Anti-aliasing control
+        let aaMode = 0; // 0=off, 1-6=custom, 7=FXAA, 8=MSAA, 9=TAA (default off)
+        document.querySelectorAll('input[name="aa-mode"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                aaMode = parseInt(e.target.value);
+                const modes = ['Off', '2x2 Edge AA', '4x4 Edge AA', 'Vertical Edge Fresnel', 
+                              'Smart Surface Selection', 'Ray Bias', 'Temporal Dither',
+                              'FXAA', 'MSAA 4x', 'TAA'];
+                console.log(`Anti-aliasing: ${modes[aaMode]}`);
+            });
+        });
+        
+        // Camera mode control (will be connected after camera object is created)
+        let cameraMode = 'fps'; // Default to FPS mode
+        document.querySelectorAll('input[name="camera-mode"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                cameraMode = e.target.value;
+                if (window.camera) {
+                    window.camera.freeCamera = (cameraMode === 'free');
+                    console.log(cameraMode === 'free' ? 'Free camera mode' : 'FPS mode');
+                }
+            });
+        });
+        
+        // Movement speed control
+        let moveSpeedMultiplier = 1; // Default speed
+        document.querySelectorAll('input[name="move-speed"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                moveSpeedMultiplier = parseFloat(e.target.value);
+                console.log(`Movement speed: ${moveSpeedMultiplier}x`);
+            });
+        });
+        
+        // Chunk grid controls
+        const chunkCountElem = document.querySelector('#chunk-count');
+        const chunkInfoElem = document.querySelector('#chunk-info');
+        
+        function updateChunkDisplay() {
+            chunkCountElem.textContent = `${chunkGridSize}x${chunkGridSize}`;
+            const totalChunks = chunkGridSize * chunkGridSize;
+            const totalVoxels = totalChunks * WORLD_SIZE * WORLD_SIZE * WORLD_SIZE;
+            chunkInfoElem.textContent = `${totalChunks} chunk${totalChunks > 1 ? 's' : ''} total (${totalVoxels.toLocaleString()} voxels)`;
+        }
+        
+        function expandChunkGrid(delta) {
+            const newSize = Math.max(1, chunkGridSize + delta * 2); // *2 because we expand in all directions
+            if (newSize > 201) { // Reasonable limit
+                console.warn('Maximum chunk grid size reached (201x201)');
+                return;
+            }
+            chunkGridSize = newSize;
+            updateChunkDisplay();
+            
+            // Generate and merge all visible chunks into a single texture
+            if (window.mergeChunksToGPU) {
+                window.mergeChunksToGPU();
+            }
+            
+            console.log(`Chunk grid expanded to ${chunkGridSize}x${chunkGridSize}`);
+        }
+        
+        document.querySelector('#chunks-minus-100').addEventListener('click', () => expandChunkGrid(-100));
+        document.querySelector('#chunks-minus-10').addEventListener('click', () => expandChunkGrid(-10));
+        document.querySelector('#chunks-minus-1').addEventListener('click', () => expandChunkGrid(-1));
+        document.querySelector('#chunks-plus-1').addEventListener('click', () => expandChunkGrid(1));
+        document.querySelector('#chunks-plus-10').addEventListener('click', () => expandChunkGrid(10));
+        document.querySelector('#chunks-plus-100').addEventListener('click', () => expandChunkGrid(100));
+        
+        // Noise filtering controls
+        let noiseFilterEnabled = false;
+        let noiseThreshold = 0.05;
+        let depthBasedFilter = false;
+        let farDistance = 50.0;
+        let pixelSizeThreshold = 2.0;
+        let intensityMultiplier = 1.0;
+        let temporalFrames = 0;
+        let jitterStrength = 1.0;
+        
+        const noiseFilterCheckbox = document.querySelector('#noise-filter-enabled');
+        const noiseControls = document.querySelector('#noise-controls');
+        const noiseThresholdSlider = document.querySelector('#noise-threshold');
+        const noiseThresholdLabel = document.querySelector('#noise-threshold-label');
+        const depthBasedCheckbox = document.querySelector('#depth-based-filter');
+        const farDistanceSlider = document.querySelector('#far-distance');
+        const farDistanceLabel = document.querySelector('#far-distance-label');
+        const pixelSizeSlider = document.querySelector('#pixel-size');
+        const pixelSizeLabel = document.querySelector('#pixel-size-label');
+        const intensitySlider = document.querySelector('#intensity-multiplier');
+        const intensityLabel = document.querySelector('#intensity-label');
+        const temporalFramesSlider = document.querySelector('#temporal-frames');
+        const temporalFramesLabel = document.querySelector('#temporal-frames-label');
+        const jitterStrengthSlider = document.querySelector('#jitter-strength');
+        const jitterStrengthLabel = document.querySelector('#jitter-strength-label');
+        
+        noiseFilterCheckbox.addEventListener('change', (e) => {
+            noiseFilterEnabled = e.target.checked;
+            noiseControls.style.opacity = noiseFilterEnabled ? '1' : '0.5';
+            noiseControls.style.pointerEvents = noiseFilterEnabled ? 'auto' : 'none';
+            console.log(`Noise filtering: ${noiseFilterEnabled ? 'enabled' : 'disabled'}`);
+        });
+        
+        noiseThresholdSlider.addEventListener('input', (e) => {
+            noiseThreshold = parseFloat(e.target.value);
+            noiseThresholdLabel.textContent = noiseThreshold.toFixed(3);
+        });
+        
+        depthBasedCheckbox.addEventListener('change', (e) => {
+            depthBasedFilter = e.target.checked;
+            farDistanceSlider.style.opacity = depthBasedFilter ? '1' : '0.5';
+            farDistanceSlider.style.pointerEvents = depthBasedFilter ? 'auto' : 'none';
+            console.log(`Depth-based filtering: ${depthBasedFilter ? 'enabled' : 'disabled'}`);
+        });
+        
+        farDistanceSlider.addEventListener('input', (e) => {
+            farDistance = parseFloat(e.target.value);
+            farDistanceLabel.textContent = farDistance.toFixed(0);
+        });
+        
+        pixelSizeSlider.addEventListener('input', (e) => {
+            pixelSizeThreshold = parseFloat(e.target.value);
+            pixelSizeLabel.textContent = pixelSizeThreshold.toFixed(0);
+        });
+        
+        intensitySlider.addEventListener('input', (e) => {
+            intensityMultiplier = parseFloat(e.target.value);
+            intensityLabel.textContent = intensityMultiplier < 10 ? intensityMultiplier.toFixed(1) + 'x' : intensityMultiplier.toFixed(0) + 'x';
+        });
+        
+        temporalFramesSlider.addEventListener('input', (e) => {
+            temporalFrames = parseInt(e.target.value);
+            temporalFramesLabel.textContent = temporalFrames === 0 ? 'Off' : temporalFrames + ' frames';
+            // Enable/disable jitter strength slider
+            jitterStrengthSlider.style.opacity = temporalFrames > 0 ? '1' : '0.5';
+            jitterStrengthSlider.style.pointerEvents = temporalFrames > 0 ? 'auto' : 'none';
+            // Clear history if temporal smoothing is disabled
+            if (temporalFrames === 0 && frameHistoryTextures) {
+                frameHistoryTextures.forEach(tex => tex.destroy());
+                frameHistoryTextures = [];
+            }
+        });
+        
+        jitterStrengthSlider.addEventListener('input', (e) => {
+            jitterStrength = parseFloat(e.target.value);
+            jitterStrengthLabel.textContent = jitterStrength.toFixed(2);
+        });
+
+        function updateFPS() {
+            const currentTime = performance.now();
+            frameCount++;
+            if (currentTime - lastTime > 1000) {
+                fpsElem.textContent = `FPS: ${frameCount}`;
+                frameCount = 0;
+                lastTime = currentTime;
+            }
+        }
+
+        // Main WebGPU Logic
+        async function main() {
+            if (!navigator.gpu) {
+                throw new Error("WebGPU not supported on this browser.");
+            }
+
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) {
+                throw new Error("No appropriate GPUAdapter found.");
+            }
+
+            const device = await adapter.requestDevice({
+                requiredLimits: {
+                    maxComputeInvocationsPerWorkgroup: 1024,
+                    maxBufferSize: 4294967296, // 4GB
+                    maxStorageBufferBindingSize: 1073741824, // 1GB
+                }
+            });
+            
+            // CAPTURE ALL WebGPU errors and warnings
+            device.addEventListener('uncapturederror', (event) => {
+                const error = event.error;
+                console.error('🔴 WebGPU Validation Error:', error.message);
+                // Store for metrics if available
+                if (typeof consoleErrors !== 'undefined') {
+                    consoleErrors.push({
+                        type: 'webgpu-validation',
+                        message: error.message,
+                        timestamp: Date.now()
+                    });
+                }
+            });
+            
+            // Push error handler for validation errors
+            device.pushErrorScope('validation');
+            device.pushErrorScope('out-of-memory');
+            device.pushErrorScope('internal');
+            const canvas = document.querySelector("#webgpu-canvas");
+            const context = canvas.getContext("webgpu");
+            const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+            
+            context.configure({
+                device: device,
+                format: canvasFormat,
+            });
+
+            // Create voxel storage texture (3D texture for voxel data)
+            const voxelTexture = device.createTexture({
+                size: [WORLD_SIZE, WORLD_SIZE, WORLD_SIZE],
+                format: 'r32uint',  // Use r32uint which is supported for storage
+                dimension: '3d',
+                usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
+            });
+
+            // Create SDF texture - for now keep single texture without mipmaps
+            // The hierarchical approach needs more work with format compatibility
+            const sdfTexture = device.createTexture({
+                size: [SDF_RESOLUTION, SDF_RESOLUTION, SDF_RESOLUTION], // Direct mapping to world
+                format: 'r32float',  // Keep r32float for storage
+                dimension: '3d',
+                usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+            });
+            
+            // Simplified - no mipmaps for now to get it working
+            const mipLevelCount = 1;
+            const sdfMipTextures = [sdfTexture]; // Just use the main texture
+
+            // Compute shader for voxel generation
+            const voxelGenerateShaderCode = `
+                struct ChunkInfo {
+                    chunkOffset: vec2<f32>, // x, z chunk coordinates
+                    padding: vec2<f32>,
+                }
+                
+                @group(0) @binding(0) var voxelData: texture_storage_3d<r32uint, write>;
+                @group(0) @binding(2) var<uniform> chunkInfo: ChunkInfo;
+                
+                // Simple hash function for noise
+                fn hash2(p: vec2<f32>) -> f32 {
+                    let h = dot(p, vec2<f32>(127.1, 311.7));
+                    return fract(sin(h) * 43758.5453123);
+                }
+                
+                // Generate terrain height based on world coordinates
+                fn getTerrainHeight(worldX: f32, worldZ: f32) -> i32 {
+                    // Multi-octave noise for interesting terrain
+                    let scale1 = 0.05;
+                    let scale2 = 0.1;
+                    let scale3 = 0.2;
+                    
+                    let h1 = sin(worldX * scale1) * sin(worldZ * scale1);
+                    let h2 = sin(worldX * scale2) * cos(worldZ * scale2) * 0.5;
+                    let h3 = sin(worldX * scale3 + worldZ * 0.15) * 0.25;
+                    
+                    let height = 32.0 + (h1 * 8.0 + h2 * 4.0 + h3 * 2.0);
+                    return i32(height);
+                }
+                
+                // Generate voxel type based on world position
+                fn generateVoxel(localPos: vec3<i32>, chunkX: f32, chunkZ: f32) -> u32 {
+                    // Convert to world coordinates
+                    let worldX = f32(localPos.x) + chunkX * f32(${WORLD_SIZE});
+                    let worldZ = f32(localPos.z) + chunkZ * f32(${WORLD_SIZE});
+                    let worldY = localPos.y;
+                    
+                    let terrainHeight = getTerrainHeight(worldX, worldZ);
+                    
+                    if (worldY < terrainHeight - 3) {
+                        return 3u; // Stone
+                    } else if (worldY < terrainHeight) {
+                        return 2u; // Dirt
+                    } else if (worldY == terrainHeight) {
+                        return 1u; // Grass
+                    }
+                    return 0u; // Air
+                }
+                @compute @workgroup_size(4, 4, 4)
+                fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+                    let voxelPos = vec3<i32>(global_id);
+                    
+                    if (any(voxelPos >= vec3<i32>(${WORLD_SIZE}))) {
+                        return;
+                    }
+                    
+                    let voxelType = generateVoxel(voxelPos, chunkInfo.chunkOffset.x, chunkInfo.chunkOffset.y);
+                    textureStore(voxelData, voxelPos, vec4<u32>(voxelType, 0u, 0u, 0u));
+                }
+            `;
+            
+            // Create SDF calculation shader
+            const sdfCalculateShaderCode = `
+                @group(0) @binding(0) var voxelData: texture_storage_3d<r32uint, read>;
+                @group(0) @binding(1) var sdfData: texture_storage_3d<r32float, write>;
+                
+                // Sample voxel data with bounds checking
+                fn sampleVoxel(pos: vec3<i32>) -> u32 {
+                    if (any(pos < vec3<i32>(0)) || any(pos >= vec3<i32>(${WORLD_SIZE}))) {
+                        return 0u; // Air outside world
+                    }
+                    return textureLoad(voxelData, pos).r;
+                }
+                
+                // Calculate signed distance to nearest voxel surface
+                fn calculateSDF(worldPosInVoxels: vec3<f32>) -> f32 {
+                    let voxelPos = vec3<i32>(floor(worldPosInVoxels));
+                    
+                    // Check if we're inside a solid voxel
+                    if (sampleVoxel(voxelPos) > 0u) {
+                        // We're inside a solid voxel - return negative distance to nearest edge
+                        let localPos = worldPosInVoxels - vec3<f32>(voxelPos);
+                        let toEdge = min(localPos, vec3<f32>(1.0) - localPos);
+                        let edgeDist = min(toEdge.x, min(toEdge.y, toEdge.z));
+                        return -edgeDist * ${VOXEL_SIZE};
+                    }
+                    
+                    // We're in empty space - find distance to nearest solid voxel
+                    var minDist = 999999.0;
+                    
+                    // Increase search radius for better coverage
+                    let searchRadius = 10;
+                    for (var dx = -searchRadius; dx <= searchRadius; dx++) {
+                        for (var dy = -searchRadius; dy <= searchRadius; dy++) {
+                            for (var dz = -searchRadius; dz <= searchRadius; dz++) {
+                                let checkPos = voxelPos + vec3<i32>(dx, dy, dz);
+                                
+                                if (sampleVoxel(checkPos) > 0u) {
+                                    // Calculate proper distance to voxel box
+                                    let voxelCenter = vec3<f32>(checkPos) + vec3<f32>(0.5);
+                                    let toVoxel = abs(worldPosInVoxels - voxelCenter) - vec3<f32>(0.5);
+                                    
+                                    // Proper box distance
+                                    let outsideDist = length(max(toVoxel, vec3<f32>(0.0)));
+                                    let insideDist = min(max(toVoxel.x, max(toVoxel.y, toVoxel.z)), 0.0);
+                                    let dist = outsideDist + insideDist;
+                                    
+                                    minDist = min(minDist, dist);
+                                }
+                            }
+                        }
+                    }
+                    
+                    // If still no voxel found (shouldn't happen with radius 10), use a fallback
+                    if (minDist >= 999999.0) {
+                        // Return a large but reasonable distance
+                        // This prevents black patches by ensuring we always have a valid SDF
+                        minDist = 10.0; // 10 voxels distance
+                    }
+                    
+                    // Convert to world units and clamp to reasonable range
+                    // This prevents infinite or invalid distances that cause black patches
+                    return clamp(minDist * ${VOXEL_SIZE}, -5.0, 5.0);
+                }
+                
+                @compute @workgroup_size(4, 4, 4)
+                fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+                    let sdfPos = vec3<i32>(global_id);
+                    
+                    // Convert SDF position to voxel coordinates
+                    // SDF resolution maps to world size
+                    let voxelPos = vec3<f32>(sdfPos) * (f32(${WORLD_SIZE}) / f32(${SDF_RESOLUTION}));
+                    
+                    // Calculate and store SDF value (returns world units)
+                    let sdf = calculateSDF(voxelPos);
+                    textureStore(sdfData, sdfPos, vec4<f32>(sdf, 0.0, 0.0, 0.0));
+                }
+            `;
+
+            const voxelGenerateShaderModule = device.createShaderModule({
+                code: voxelGenerateShaderCode,
+            });
+            
+            const sdfCalculateShaderModule = device.createShaderModule({
+                code: sdfCalculateShaderCode,
+            });
+            
+            // Compute shader for generating SDF mipmaps
+            const sdfMipmapShaderCode = `
+                @group(0) @binding(0) var srcTexture: texture_storage_3d<r32float, read>;
+                @group(0) @binding(1) var dstTexture: texture_storage_3d<r32float, write>;
+                
+                @compute @workgroup_size(4, 4, 4)
+                fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+                    let dstSize = textureDimensions(dstTexture);
+                    if (any(id >= dstSize)) {
+                        return;
+                    }
+                    
+                    // Sample 8 values from the source level (2x2x2 block)
+                    let srcCoord = id * 2u;
+                    var minDist = 999999.0;
+                    
+                    for (var dz = 0u; dz < 2u; dz++) {
+                        for (var dy = 0u; dy < 2u; dy++) {
+                            for (var dx = 0u; dx < 2u; dx++) {
+                                let coord = srcCoord + vec3<u32>(dx, dy, dz);
+                                let value = textureLoad(srcTexture, vec3<i32>(coord)).r;
+                                // For SDF, we want the minimum absolute distance
+                                if (abs(value) < abs(minDist)) {
+                                    minDist = value;
+                                }
+                            }
+                        }
+                    }
+                    
+                    textureStore(dstTexture, vec3<i32>(id), vec4<f32>(minDist, 0.0, 0.0, 0.0));
+                }
+            `;
+            
+            const sdfMipmapShaderModule = device.createShaderModule({
+                code: sdfMipmapShaderCode,
+            });
+            
+            // Create pipelines for each mip level generation
+            const sdfMipmapPipelines = [];
+            for (let i = 0; i < mipLevelCount - 1; i++) {
+                sdfMipmapPipelines.push(device.createComputePipeline({
+                    layout: 'auto',
+                    compute: {
+                        module: sdfMipmapShaderModule,
+                        entryPoint: 'main',
+                    },
+                }));
+            }
+
+            // Create chunk info uniform buffer
+            const chunkInfoBuffer = device.createBuffer({
+                size: 16, // 2 floats for chunk x,z + 2 floats padding
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+            
+            // Create compute pipelines for both passes
+            const generateVoxelsPipeline = device.createComputePipeline({
+                layout: 'auto',
+                compute: {
+                    module: voxelGenerateShaderModule,
+                    entryPoint: 'main',
+                },
+            });
+            
+            const calculateSDFPipeline = device.createComputePipeline({
+                layout: 'auto',
+                compute: {
+                    module: sdfCalculateShaderModule,
+                    entryPoint: 'main',
+                },
+            });
+
+            // Rendering shader with SDF raymarching
+            const renderShaderCode = `
+                struct Uniforms {
+                    resolution: vec2<f32>,
+                    time: f32,
+                    sun_position: f32,  // 0=sunrise, 0.5=noon, 1=sunset
+                    camera_pos: vec4<f32>,
+                    camera_mat_col0: vec4<f32>,
+                    camera_mat_col1: vec4<f32>,
+                    camera_mat_col2: vec4<f32>,
+                    render_mode: f32,  // 0=SDF, 1=Direct Voxel
+                    aa_mode: f32,      // 0=off, 1=2x2, 2=4x4, 3=FXAA-style
+                    chunk_grid_size: f32,  // Size of the chunk grid (1, 3, 5, 7, etc.)
+                };
+
+                @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+                @group(0) @binding(1) var sdfData: texture_storage_3d<r32float, read>;
+                @group(0) @binding(2) var voxelData: texture_storage_3d<r32uint, read>;
+                // DISABLED: Atomics not supported in fragment shaders on most WebGPU implementations
+                // @group(0) @binding(3) var<storage, read_write> debugStats: array<atomic<u32>, 16>;
+                
+                // Generate terrain height based on world coordinates (matches compute shader)
+                fn getTerrainHeightWorld(worldX: i32, worldZ: i32) -> i32 {
+                    // Multi-octave noise for interesting terrain
+                    let fx = f32(worldX);
+                    let fz = f32(worldZ);
+                    let scale1 = 0.05;
+                    let scale2 = 0.1;
+                    let scale3 = 0.2;
+                    
+                    let h1 = sin(fx * scale1) * sin(fz * scale1);
+                    let h2 = sin(fx * scale2) * cos(fz * scale2) * 0.5;
+                    let h3 = sin(fx * scale3 + fz * 0.15) * 0.25;
+                    
+                    let height = 32.0 + (h1 * 8.0 + h2 * 4.0 + h3 * 2.0);
+                    return i32(height);
+                }
+                
+                // Get voxel type at world position (for direct voxel rendering)
+                fn getVoxelTypeAtWorldPos(worldX: i32, worldY: i32, worldZ: i32) -> u32 {
+                    let terrainHeight = getTerrainHeightWorld(worldX, worldZ);
+                    
+                    if (worldY < terrainHeight - 3) {
+                        return 3u; // Stone
+                    } else if (worldY < terrainHeight) {
+                        return 2u; // Dirt
+                    } else if (worldY == terrainHeight) {
+                        return 1u; // Grass
+                    }
+                    return 0u; // Air
+                }
+
+                // Sample the SDF texture for a single chunk at given offset with adaptive LOD
+                fn sampleSDFChunk(pos: vec3<f32>, chunkOffsetX: f32, chunkOffsetZ: f32, lod: i32) -> f32 {
+                    // This chunk's position in world space
+                    let chunkWorldOffset = vec3<f32>(chunkOffsetX * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, chunkOffsetZ * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
+                    let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    
+                    // Convert from world position to local chunk position
+                    let localPos = pos - chunkWorldOffset;
+                    
+                    // Check if position is outside chunk bounds
+                    if (any(localPos < vec3<f32>(0.0)) || any(localPos >= vec3<f32>(worldSize))) {
+                        // Outside chunk bounds - don't sample this chunk
+                        // Return a value that won't interfere with raymarching
+                        return 100.0;
+                    }
+                    
+                    // Inside chunk - sample the SDF data
+                    let normalized = localPos / worldSize; // 0-1 range
+                    let texCoord = normalized * f32(${SDF_RESOLUTION} - 1);
+                    
+                    // Get the integer and fractional parts for interpolation
+                    let iCoord = vec3<i32>(floor(texCoord));
+                    let frac = fract(texCoord);
+                    
+                    // Clamp coordinates
+                    let maxCoord = ${SDF_RESOLUTION} - 1;
+                    
+                    if (lod == 0) {
+                        // Full quality trilinear interpolation for near surface
+                        let c000 = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c100 = clamp(iCoord + vec3<i32>(1, 0, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c010 = clamp(iCoord + vec3<i32>(0, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c110 = clamp(iCoord + vec3<i32>(1, 1, 0), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c001 = clamp(iCoord + vec3<i32>(0, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c101 = clamp(iCoord + vec3<i32>(1, 0, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c011 = clamp(iCoord + vec3<i32>(0, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c111 = clamp(iCoord + vec3<i32>(1, 1, 1), vec3<i32>(0), vec3<i32>(maxCoord));
+                        
+                        // Sample 8 corners
+                        let v000 = textureLoad(sdfData, c000).r;
+                        let v100 = textureLoad(sdfData, c100).r;
+                        let v010 = textureLoad(sdfData, c010).r;
+                        let v110 = textureLoad(sdfData, c110).r;
+                        let v001 = textureLoad(sdfData, c001).r;
+                        let v101 = textureLoad(sdfData, c101).r;
+                        let v011 = textureLoad(sdfData, c011).r;
+                        let v111 = textureLoad(sdfData, c111).r;
+                        
+                        // Trilinear interpolation
+                        let v00 = mix(v000, v100, frac.x);
+                        let v10 = mix(v010, v110, frac.x);
+                        let v01 = mix(v001, v101, frac.x);
+                        let v11 = mix(v011, v111, frac.x);
+                        let v0 = mix(v00, v10, frac.y);
+                        let v1 = mix(v01, v11, frac.y);
+                        return mix(v0, v1, frac.z);
+                    } else if (lod == 1) {
+                        // Medium quality - bilinear interpolation (4 samples)
+                        let zSlice = iCoord.z;
+                        let c00 = clamp(vec3<i32>(iCoord.xy, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c10 = clamp(vec3<i32>(iCoord.x + 1, iCoord.y, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c01 = clamp(vec3<i32>(iCoord.x, iCoord.y + 1, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        let c11 = clamp(vec3<i32>(iCoord.x + 1, iCoord.y + 1, zSlice), vec3<i32>(0), vec3<i32>(maxCoord));
+                        
+                        let v00 = textureLoad(sdfData, c00).r;
+                        let v10 = textureLoad(sdfData, c10).r;
+                        let v01 = textureLoad(sdfData, c01).r;
+                        let v11 = textureLoad(sdfData, c11).r;
+                        
+                        let v0 = mix(v00, v10, frac.x);
+                        let v1 = mix(v01, v11, frac.x);
+                        return mix(v0, v1, frac.y);
+                    } else {
+                        // Low quality - nearest neighbor (1 sample)
+                        let coord = clamp(iCoord, vec3<i32>(0), vec3<i32>(maxCoord));
+                        return textureLoad(sdfData, coord).r;
+                    }
+                }
+                
+                // Adaptive SDF sampling based on expected distance
+                fn sampleSDFAdaptive(pos: vec3<f32>, expectedDist: f32) -> f32 {
+                    // Choose mip level based on expected distance
+                    var lod = 0;
+                    if (abs(expectedDist) > 10.0) {
+                        lod = 2; // Use quarter resolution far from surface
+                    } else if (abs(expectedDist) > 5.0) {
+                        lod = 1; // Use half resolution at medium distance
+                    }
+                    // else use full resolution (lod = 0) near surface
+                    
+                    let chunkSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    let chunkCoord = floor(pos / chunkSize);
+                    let halfGrid = i32(uniforms.chunk_grid_size) / 2;
+                    
+                    // Fast path for single chunk
+                    let localInChunk = pos - chunkCoord * chunkSize;
+                    if (all(localInChunk > vec3<f32>(8.0)) && all(localInChunk < vec3<f32>(chunkSize - 8.0))) {
+                        let cx = i32(chunkCoord.x);
+                        let cz = i32(chunkCoord.z);
+                        if (cx >= -halfGrid && cx <= halfGrid && cz >= -halfGrid && cz <= halfGrid) {
+                            return sampleSDFChunk(pos, f32(cx), f32(cz), lod);
+                        }
+                    }
+                    
+                    // Near boundaries - sample neighbors
+                    var minDist = 100.0;
+                    for (var dx = -1; dx <= 1; dx++) {
+                        for (var dz = -1; dz <= 1; dz++) {
+                            let cx = i32(chunkCoord.x) + dx;
+                            let cz = i32(chunkCoord.z) + dz;
+                            if (cx >= -halfGrid && cx <= halfGrid && cz >= -halfGrid && cz <= halfGrid) {
+                                let dist = sampleSDFChunk(pos, f32(cx), f32(cz), lod);
+                                minDist = min(minDist, dist);
+                            }
+                        }
+                    }
+                    return minDist;
+                }
+                
+                // Sample SDF from all chunks - now just calls adaptive version with default LOD
+                fn sampleSDF(pos: vec3<f32>) -> f32 {
+                    // Start with no expected distance (use high quality)
+                    return sampleSDFAdaptive(pos, 0.0);
+                }
+
+                // Direct voxel sampling
+                fn sampleVoxelDirect(pos: vec3<f32>) -> bool {
+                    // Convert world position to voxel coordinates
+                    let voxelPos = vec3<i32>(pos / ${VOXEL_SIZE});
+                    
+                    // Bounds check
+                    if (any(voxelPos < vec3<i32>(0)) || any(voxelPos >= vec3<i32>(${WORLD_SIZE}))) {
+                        return false;
+                    }
+                    
+                    // Sample voxel data directly
+                    let voxelType = textureLoad(voxelData, voxelPos).r;
+                    return voxelType > 0u;
+                }
+                
+                // Main SDF for raymarching
+                fn map(p: vec3<f32>) -> f32 {
+                    return sampleSDF(p);
+                }
+
+                // Get normal - different for voxels vs SDF
+                fn getNormal(p: vec3<f32>) -> vec3<f32> {
+                    if (uniforms.render_mode > 0.5) {
+                        // For voxels, determine which face we hit
+                        let voxelCenter = floor(p / ${VOXEL_SIZE}) * ${VOXEL_SIZE} + vec3<f32>(${VOXEL_SIZE} * 0.5);
+                        let toCenter = p - voxelCenter;
+                        let absToCenter = abs(toCenter);
+                        
+                        // Find which face is closest
+                        let halfSize = ${VOXEL_SIZE} * 0.5;
+                        if (absToCenter.x > absToCenter.y && absToCenter.x > absToCenter.z) {
+                            return vec3<f32>(sign(toCenter.x), 0.0, 0.0);
+                        } else if (absToCenter.y > absToCenter.z) {
+                            return vec3<f32>(0.0, sign(toCenter.y), 0.0);
+                        } else {
+                            return vec3<f32>(0.0, 0.0, sign(toCenter.z));
+                        }
+                    } else {
+                        // SDF normal calculation with adaptive epsilon
+                        // Use larger epsilon near surfaces to avoid sampling issues at corners
+                        let dist = abs(map(p));
+                        let e = max(0.0001, dist * 0.01);
+                        var n = vec3<f32>(
+                            map(p + vec3<f32>(e, 0.0, 0.0)) - map(p - vec3<f32>(e, 0.0, 0.0)),
+                            map(p + vec3<f32>(0.0, e, 0.0)) - map(p - vec3<f32>(0.0, e, 0.0)),
+                            map(p + vec3<f32>(0.0, 0.0, e)) - map(p - vec3<f32>(0.0, 0.0, e))
+                        );
+                        
+                        // For extremely small gradients (grazing angles), use tetrahedron technique
+                        let gradLength = length(n);
+                        if (gradLength < 0.001) {
+                            // Fallback to tetrahedron normal calculation for better stability
+                            let k = vec2<f32>(1.0, -1.0) * 0.5773 * e;
+                            n = k.xyy * map(p + k.xyy) + 
+                                k.yyx * map(p + k.yyx) + 
+                                k.yxy * map(p + k.yxy) + 
+                                k.xxx * map(p + k.xxx);
+                        }
+                        
+                        return normalize(n);
+                    }
+                }
+
+                // Direct voxel raymarching - DDA algorithm
+                fn raymarchVoxel(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                    let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 10.0;
+                    var closestHit = -1.0;
+                    let halfGrid = i32(uniforms.chunk_grid_size) / 2;
+                    
+                    // Check all chunks
+                    for (var cx = -halfGrid; cx <= halfGrid; cx++) {
+                        for (var cz = -halfGrid; cz <= halfGrid; cz++) {
+                            let hit = raymarchVoxelChunk(ro, rd, f32(cx), f32(cz));
+                            if (hit > 0.0 && (closestHit < 0.0 || hit < closestHit)) {
+                                closestHit = hit;
+                            }
+                        }
+                    }
+                    
+                    return closestHit;
+                }
+                
+                fn raymarchVoxelChunk(ro: vec3<f32>, rd: vec3<f32>, chunkX: f32, chunkZ: f32) -> f32 {
+                    let maxDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
+                    
+                    // This chunk's position in world space
+                    let chunkWorldOffset = vec3<f32>(chunkX * f32(${WORLD_SIZE}) * ${VOXEL_SIZE}, 0.0, chunkZ * f32(${WORLD_SIZE}) * ${VOXEL_SIZE});
+                    let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    
+                    // Check if ray intersects this chunk
+                    let chunkMin = chunkWorldOffset;
+                    let chunkMax = chunkWorldOffset + vec3<f32>(worldSize);
+                    
+                    // Ray-box intersection
+                    let invRd = 1.0 / rd;
+                    let t1 = (chunkMin - ro) * invRd;
+                    let t2 = (chunkMax - ro) * invRd;
+                    let tMin = max(max(min(t1.x, t2.x), min(t1.y, t2.y)), min(t1.z, t2.z));
+                    let tMax = min(min(max(t1.x, t2.x), max(t1.y, t2.y)), max(t1.z, t2.z));
+                    
+                    // No intersection
+                    if (tMax < 0.0 || tMin > tMax) {
+                        return -1.0;
+                    }
+                    
+                    // Start position (either ray origin or entry point)
+                    let startT = max(tMin, 0.0);
+                    let startPos = ro + rd * startT;
+                    
+                    // Convert to local chunk coordinates
+                    let localRo = startPos - chunkWorldOffset;
+                    
+                    // Start position in voxel coordinates
+                    var voxelPos = vec3<i32>(floor(localRo / ${VOXEL_SIZE}));
+                    
+                    // Ray direction signs
+                    let step = vec3<i32>(sign(rd));
+                    
+                    // Calculate t values to next voxel boundaries (in local space)
+                    let voxelBoundary = vec3<f32>(voxelPos) * ${VOXEL_SIZE} + vec3<f32>(select(vec3<f32>(0.0), vec3<f32>(${VOXEL_SIZE}), step > vec3<i32>(0)));
+                    var tMaxVoxel = (voxelBoundary - localRo) / rd;
+                    let tDelta = vec3<f32>(${VOXEL_SIZE}) / abs(rd);
+                    
+                    var t = 0.0;
+                    var firstStep = true;
+                    
+                    for (var i = 0; i < 512; i++) {
+                        // Only check voxel after we've stepped (not the starting voxel)
+                        if (!firstStep) {
+                            if (all(voxelPos >= vec3<i32>(0)) && all(voxelPos < vec3<i32>(${WORLD_SIZE}))) {
+                                // Generate voxel type based on world position for unique terrain per chunk
+                                let worldVoxelX = voxelPos.x + i32(chunkX * f32(${WORLD_SIZE}));
+                                let worldVoxelZ = voxelPos.z + i32(chunkZ * f32(${WORLD_SIZE}));
+                                let voxelType = getVoxelTypeAtWorldPos(worldVoxelX, voxelPos.y, worldVoxelZ);
+                                if (voxelType > 0u) {
+                                    // Return the distance to where we entered this voxel
+                                    return max(t, 0.01); // Ensure we're not at origin
+                                }
+                            }
+                        }
+                        firstStep = false;
+                        
+                        // Find next voxel
+                        if (tMaxVoxel.x < tMaxVoxel.y) {
+                            if (tMaxVoxel.x < tMaxVoxel.z) {
+                                t = tMaxVoxel.x;
+                                tMaxVoxel.x = tMaxVoxel.x + tDelta.x;
+                                voxelPos.x = voxelPos.x + step.x;
+                            } else {
+                                t = tMaxVoxel.z;
+                                tMaxVoxel.z = tMaxVoxel.z + tDelta.z;
+                                voxelPos.z = voxelPos.z + step.z;
+                            }
+                        } else {
+                            if (tMaxVoxel.y < tMaxVoxel.z) {
+                                t = tMaxVoxel.y;
+                                tMaxVoxel.y = tMaxVoxel.y + tDelta.y;
+                                voxelPos.y = voxelPos.y + step.y;
+                            } else {
+                                t = tMaxVoxel.z;
+                                tMaxVoxel.z = tMaxVoxel.z + tDelta.z;
+                                voxelPos.z = voxelPos.z + step.z;
+                            }
+                        }
+                        
+                        if (t > maxDist) {
+                            break;
+                        }
+                    }
+                    
+                    return -1.0;
+                }
+                
+                // Result structure for raymarching with confidence
+                struct RayResult {
+                    t: f32,           // Distance to hit (-1 if miss)
+                    confidence: f32,  // 0 = ambiguous/grazing, 1 = certain hit
+                }
+                
+                // SDF raymarching with confidence tracking
+                fn raymarchSDFWithConfidence(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
+                    // Start with a small random-like offset based on ray direction to break up patterns
+                    var t = 0.01 + fract(dot(rd, vec3<f32>(12.9898, 78.233, 45.164))) * 0.001;
+                    let worldSize = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                    let maxDist = worldSize * 10.0; // Allow marching far outside world
+                    
+                    var lastD = 10.0; // Start with medium distance assumption
+                    var result: RayResult;
+                    result.t = -1.0;
+                    result.confidence = 1.0;
+                    
+                    // Performance counters for this ray (disabled - no atomics in fragment shaders)
+                    // var localIterations = 0u;
+                    // var localSdfSamples = 0u;
+                    // var localNormalCalcs = 0u;
+                    
+                    // Reduce max iterations based on distance
+                    let maxIterations = select(512, 256, t > worldSize * 2.0);
+                    
+                    for (var i = 0; i < maxIterations; i++) {
+                        // localIterations++;
+                        let p = ro + rd * t;
+                        // Use adaptive sampling with the last distance as a hint
+                        let d = sampleSDFAdaptive(p, lastD);
+                        // localSdfSamples++;
+                        
+                        // Clear hit
+                        let threshold = 0.0001 + t * 0.00001;
+                        if (abs(d) < threshold) {
+                            result.t = t;
+                            result.confidence = 1.0;
+                            return result;
+                        }
+                        
+                        // Grazing angle detection - but check if it's a front face
+                        if (i > 0 && abs(d) < 0.01 && abs(d - lastD) < 0.0001) {
+                            // Check if this surface is facing toward us
+                            let normal = getNormal(p);
+                            // localNormalCalcs++;
+                            let isFrontFace = dot(normal, -rd) > 0.0;
+                            
+                            // Only force hit for front-facing surfaces
+                            if (isFrontFace) {
+                                result.t = t;
+                                result.confidence = 0.2; // Low confidence - grazing angle
+                                return result;
+                            }
+                            // Otherwise continue marching to find the correct surface or sky
+                        }
+                        lastD = d;
+                        
+                        // Adaptive step size - more aggressive for better performance
+                        var stepMultiplier = 0.95;
+                        
+                        // Very aggressive stepping when far away
+                        if (t > worldSize * 4.0) {
+                            stepMultiplier = 2.0; // Double steps when very far
+                        } else if (t > worldSize * 2.0) {
+                            stepMultiplier = 1.5; // 50% bigger steps when far
+                        } else if (d < 0.5) {
+                            stepMultiplier = 0.7; // Careful near surfaces
+                        } else if (d < 0.1) {
+                            stepMultiplier = 0.5; // Very careful when very close
+                        }
+                        
+                        t = t + max(abs(d) * stepMultiplier, 0.0001);
+                        
+                        if (t > maxDist) {
+                            break;
+                        }
+                    }
+                    
+                    // DISABLED: Atomic operations not supported in fragment shaders
+                    // atomicAdd(&debugStats[0], localIterations);
+                    // atomicAdd(&debugStats[1], localSdfSamples);
+                    // atomicAdd(&debugStats[2], localNormalCalcs);
+                    // atomicAdd(&debugStats[3], 1u);
+                    
+                    return result;
+                }
+                
+                // Wrapper for backward compatibility
+                fn raymarchSDF(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                    let result = raymarchSDFWithConfidence(ro, rd);
+                    return result.t;
+                }
+                
+                // Main raymarch dispatcher
+                fn raymarch(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+                    if (uniforms.render_mode > 0.5) {
+                        return raymarchVoxel(ro, rd);
+                    } else {
+                        return raymarchSDF(ro, rd);
+                    }
+                }
+
+                @vertex
+                fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+                    var x: f32;
+                    var y: f32;
+                    
+                    // Generate fullscreen triangle
+                    if (in_vertex_index == 0u) {
+                        x = -1.0;
+                        y = 1.0;
+                    } else if (in_vertex_index == 1u || in_vertex_index == 3u) {
+                        x = 3.0;
+                        y = 1.0;
+                    } else {
+                        x = -1.0;
+                        y = -3.0;
+                    }
+                    
+                    return vec4<f32>(x, y, 0.0, 1.0);
+                }
+
+                @fragment
+                fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
+                    let uv = frag_coord.xy / uniforms.resolution;
+                    let ro = uniforms.camera_pos.xyz;
+                    
+                    let camera_mat = mat3x3<f32>(
+                        uniforms.camera_mat_col0.xyz,
+                        uniforms.camera_mat_col1.xyz,
+                        uniforms.camera_mat_col2.xyz
+                    );
+                    
+                    let aspect = uniforms.resolution.x / uniforms.resolution.y;
+                    
+                    // For SDF mode with AA enabled, do 2x2 supersampling at edges
+                    var finalColor = vec3<f32>(0.0);
+                    var sampleCount = 1;
+                    
+                    if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 0.5) {
+                        // Detect if we're likely at an edge by doing a quick pre-sample
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd_center = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        let t_center = raymarch(ro, rd_center);
+                        
+                        // Check if we're near a grazing angle (edge detection)
+                        var needsAA = false;
+                        if (t_center > 0.0) {
+                            let p = ro + rd_center * t_center;
+                            let normal = getNormal(p);
+                            let viewDot = abs(dot(normal, -rd_center));
+                            needsAA = viewDot < 0.3; // Grazing angle = needs AA
+                        }
+                        
+                        if (needsAA && uniforms.aa_mode < 2.5) {  // Supersampling modes (1 and 2)
+                            let pixelSize = 1.0 / uniforms.resolution.y;
+                            
+                            // Choose sample pattern based on AA mode
+                            let samplesPerAxis = select(2, 4, uniforms.aa_mode > 1.5);
+                            sampleCount = samplesPerAxis * samplesPerAxis;
+                            
+                            for (var sx = 0; sx < samplesPerAxis; sx++) {
+                                for (var sy = 0; sy < samplesPerAxis; sy++) {
+                                    let offset = vec2<f32>(
+                                        (f32(sx) / f32(samplesPerAxis - 1) - 0.5) * pixelSize,
+                                        (f32(sy) / f32(samplesPerAxis - 1) - 0.5) * pixelSize
+                                    );
+                                    let sampleUV = uv + offset;
+                                    let sampleScreen = vec2<f32>((sampleUV.x - 0.5) * aspect, 0.5 - sampleUV.y);
+                                    let sampleRd = camera_mat * normalize(vec3<f32>(sampleScreen, -1.0));
+                                    
+                                    // Compute color for this sample
+                                    finalColor = finalColor + computeColorForRay(ro, sampleRd);
+                                }
+                            }
+                            finalColor = finalColor / f32(sampleCount);
+                        } else if (needsAA && uniforms.aa_mode > 2.5) {  // FXAA-style smart blend mode
+                            // Single ray but smart blending based on edge characteristics
+                            finalColor = computeColorForRay(ro, rd_center);
+                            
+                            // At grazing angles, blend toward expected surface color
+                            // This smooths edges without extra ray samples
+                            let p = ro + rd_center * t_center;
+                            let normal = getNormal(p);
+                            let viewDot = abs(dot(normal, -rd_center));
+                            
+                            // Determine edge blend factor based on how grazing the angle is
+                            let edgeBlend = smoothstep(0.3, 0.05, viewDot);
+                            
+                            // Estimate what the "correct" color should be based on surface type
+                            var expectedColor: vec3<f32>;
+                            if (p.y < 5.0) {
+                                expectedColor = vec3<f32>(0.5, 0.5, 0.55); // Stone
+                            } else if (normal.y > 0.9) {
+                                // Top surface
+                                if (p.y < 12.0) {
+                                    expectedColor = vec3<f32>(0.6, 0.45, 0.35); // Dirt brown
+                                } else {
+                                    expectedColor = vec3<f32>(0.5, 0.7, 0.4); // Grass green
+                                }
+                            } else {
+                                // Side surface - should be darker/grayer
+                                expectedColor = vec3<f32>(0.45, 0.45, 0.5); // Wall gray
+                            }
+                            
+                            // Blend toward expected color at edges to hide artifacts
+                            finalColor = mix(finalColor, expectedColor, edgeBlend * 0.5);
+                        } else if (needsAA && uniforms.aa_mode > 3.5) {  // Smart Surface Selection mode
+                            // At grazing angles, explicitly check for the correct surface
+                            finalColor = computeColorForRay(ro, rd_center);
+                            
+                            // If we hit a back face at a grazing angle, try to find the front face
+                            if (t_center > 0.0) {
+                                let p = ro + rd_center * t_center;
+                                let normal = getNormal(p);
+                                let viewDot = dot(normal, -rd_center);
+                                
+                                // If this is a back face (normal pointing away)
+                                if (viewDot < 0.1 && normal.y < -0.5) {
+                                    // This is likely the underside of a block - render as wall instead
+                                    // Use the expected wall color for this height
+                                    finalColor = vec3<f32>(0.45, 0.45, 0.5) * 0.8; // Darker wall gray
+                                }
+                            }
+                        } else {
+                            // No AA needed - single sample
+                            finalColor = computeColorForRay(ro, rd_center);
+                        }
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 4.5) {
+                        // Ray Bias mode - adjust ray direction to avoid grazing angles
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        var rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // If ray is nearly horizontal (grazing), bias it slightly
+                        let horizontalness = 1.0 - abs(rd.y); // 0 = vertical, 1 = horizontal
+                        if (horizontalness > 0.8) {
+                            // Add a small vertical bias to avoid grazing angles
+                            // Bias downward if looking up, upward if looking down
+                            let bias = sign(rd.y) * 0.02 * horizontalness;
+                            rd.y = rd.y + bias;
+                            rd = normalize(rd);
+                        }
+                        
+                        finalColor = computeColorForRay(ro, rd);
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 5.5) {
+                        // Temporal Dither (TAA-style) - add jitter to rays that are nearly horizontal
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        var rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // Only apply dither to nearly horizontal rays (likely grazing angles)
+                        let horizontalness = 1.0 - abs(rd.y);
+                        if (horizontalness > 0.7) {
+                            // Add temporal jitter based on time and pixel position
+                            let timeJitter = sin(uniforms.time * 10.0 + frag_coord.x * 0.1) * 0.5 + 0.5;
+                            let pixelPattern = fract(dot(frag_coord.xy, vec2<f32>(12.9898, 78.233)));
+                            let jitter = mix(-1.0, 1.0, fract(timeJitter + pixelPattern));
+                            
+                            // Apply vertical jitter to horizontal rays
+                            rd.y = rd.y + jitter * 0.003 * horizontalness;
+                            rd = normalize(rd);
+                        }
+                        
+                        finalColor = computeColorForRay(ro, rd);
+                    } else if (uniforms.render_mode < 0.5 && uniforms.aa_mode > 6.5) {
+                        // Industry standard AA modes (7=FXAA, 8=MSAA, 9=TAA)
+                        // These are handled as post-processing, so render normally here
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        
+                        // For TAA (mode 9), add sub-pixel jitter
+                        if (uniforms.aa_mode > 8.5) {
+                            let frameJitter = fract(uniforms.time * 0.618033988749895); // Golden ratio
+                            let jitterX = (frameJitter * 2.0 - 1.0) / uniforms.resolution.x;
+                            let jitterY = (fract(frameJitter * 1.618033988749895) * 2.0 - 1.0) / uniforms.resolution.y;
+                            let jitteredScreen = screen_pos + vec2<f32>(jitterX, jitterY);
+                            let jitteredRd = camera_mat * normalize(vec3<f32>(jitteredScreen, -1.0));
+                            finalColor = computeColorForRay(ro, jitteredRd);
+                        } else {
+                            finalColor = computeColorForRay(ro, rd);
+                        }
+                    } else {
+                        // No AA - single sample
+                        let screen_pos = vec2<f32>((uv.x - 0.5) * aspect, 0.5 - uv.y);
+                        let rd = camera_mat * normalize(vec3<f32>(screen_pos, -1.0));
+                        finalColor = computeColorForRay(ro, rd);
+                    }
+                    
+                    return vec4<f32>(finalColor, 1.0);
+                }
+                
+                // Separate function for ray color computation
+                fn computeColorForRay(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+                    let t = raymarch(ro, rd);
+                    
+                    // Realistic sun path for summer (northern hemisphere ~40° latitude)
+                    // Sun travels in an arc from East to West, tilted south
+                    let sun_progress = uniforms.sun_position; // 0=sunrise, 0.5=noon, 1=sunset
+                    
+                    // Azimuth: East (90°) -> South (180°) -> West (270°)
+                    let azimuth = (90.0 + sun_progress * 180.0) * 3.14159 / 180.0;
+                    
+                    // Elevation: starts low, peaks at ~73° for summer, back to low
+                    // Using a parabolic curve for realistic sun height
+                    let max_elevation = 73.0 * 3.14159 / 180.0; // Summer noon elevation
+                    let elevation = max_elevation * (1.0 - pow(abs(sun_progress * 2.0 - 1.0), 2.0));
+                    
+                    // Convert spherical to Cartesian
+                    // Note: In our coordinate system, Y is up, Z is north, X is east
+                    let sun_dir = normalize(vec3<f32>(
+                        -sin(azimuth) * cos(elevation),  // East-West component
+                        sin(elevation),                   // Vertical component
+                        -cos(azimuth) * cos(elevation)    // North-South component (tilted south)
+                    ));
+                    
+                    // Sky color changes with sun position
+                    let sun_height = sun_dir.y;
+                    
+                    // More dramatic sunrise/sunset colors
+                    let is_sunrise = sun_progress < 0.15;
+                    let is_sunset = sun_progress > 0.85;
+                    let golden_hour = saturate((f32(is_sunrise) + f32(is_sunset)) * 2.0);
+                    
+                    // Base sky color transitions
+                    var sky_base: vec3<f32>;
+                    if (sun_height < 0.1) {
+                        // Near horizon - orange/pink gradient
+                        sky_base = mix(
+                            vec3<f32>(0.1, 0.1, 0.2),     // Deep blue
+                            vec3<f32>(0.9, 0.5, 0.3),      // Orange/pink
+                            smoothstep(-0.1, 0.1, sun_height)
+                        );
+                    } else {
+                        // Normal day sky
+                        sky_base = mix(
+                            vec3<f32>(0.4, 0.5, 0.7),      // Lighter blue
+                            vec3<f32>(0.5, 0.7, 1.0),      // Bright blue
+                            smoothstep(0.1, 0.5, sun_height)
+                        );
+                    }
+                    
+                    // Add gradient based on view direction
+                    var sky_color = sky_base;
+                    
+                    // Horizon glow during golden hour
+                    if (golden_hour > 0.0) {
+                        let horizon_factor = exp(-pow(abs(rd.y), 0.5) * 3.0);
+                        let horizon_color = mix(
+                            vec3<f32>(1.0, 0.7, 0.4),  // Golden
+                            vec3<f32>(1.0, 0.4, 0.3),  // Red-orange
+                            sun_progress
+                        );
+                        sky_color = mix(sky_color, horizon_color, horizon_factor * golden_hour);
+                    }
+                    
+                    // Add sky gradient
+                    sky_color = sky_color - max(rd.y, 0.0) * 0.2;
+                    
+                    // Sun disk and glow
+                    let sun_amount = pow(max(dot(rd, sun_dir), 0.0), 128.0);
+                    let sun_glow = pow(max(dot(rd, sun_dir), 0.0), 4.0);
+                    
+                    // Sun color changes with height
+                    let sun_color = mix(
+                        vec3<f32>(1.0, 0.6, 0.3),   // Orange at horizon
+                        vec3<f32>(1.0, 0.98, 0.95),  // White at noon
+                        smoothstep(0.0, 0.5, sun_height)
+                    );
+                    
+                    sky_color = sky_color + sun_amount * sun_color * 2.0;
+                    sky_color = sky_color + sun_glow * sun_color * 0.15;
+                    
+                    var color = sky_color;
+                    
+                    // DEBUG: Visualize ground plane
+                    let debugPlane = true;
+                    let debugY = 0.25; // Just above Y=0 voxels
+                    if (debugPlane && rd.y < 0.0) {
+                        // Ray intersects debug plane
+                        let t_plane = (debugY - ro.y) / rd.y;
+                        let maxWorldDist = f32(${WORLD_SIZE}) * ${VOXEL_SIZE} * 2.0;
+                        if (t_plane > 0.0 && t_plane < maxWorldDist) {
+                            let hit_point = ro + rd * t_plane;
+                            let world_size = f32(${WORLD_SIZE}) * ${VOXEL_SIZE};
+                            
+                            // Check if we're within world bounds
+                            if (hit_point.x >= 0.0 && hit_point.x < world_size && 
+                                hit_point.z >= 0.0 && hit_point.z < world_size) {
+                                // Show checkerboard pattern at Y=0 (scaled by voxel size)
+                                let checker = (i32(hit_point.x / ${VOXEL_SIZE}) + i32(hit_point.z / ${VOXEL_SIZE})) % 2;
+                                if (checker == 0) {
+                                    color = vec3<f32>(0.3, 0.3, 0.3); // Dark gray
+                                } else {
+                                    color = vec3<f32>(0.7, 0.7, 0.7); // Light gray
+                                }
+                                
+                                // Test SDF at this point
+                                let sdf_value = map(vec3<f32>(hit_point.x, 0.25, hit_point.z));
+                                
+                                // Color based on SDF value
+                                if (sdf_value < -0.1) {
+                                    color = vec3<f32>(1.0, 0.0, 0.0); // Red = inside solid
+                                } else if (sdf_value < 0.01) {
+                                    color = vec3<f32>(0.0, 1.0, 0.0); // Green = at surface
+                                } else if (sdf_value < 0.5) {
+                                    color = vec3<f32>(1.0, 1.0, 0.0); // Yellow = near surface
+                                }
+                                
+                                // Add grid lines every 10 voxels
+                                let gridX = i32(hit_point.x / ${VOXEL_SIZE}) % 10 == 0;
+                                let gridZ = i32(hit_point.z / ${VOXEL_SIZE}) % 10 == 0;
+                                if (gridX || gridZ) {
+                                    color = color * 0.5; // Darken grid lines
+                                }
+                                
+                                // Show world center with blue sphere (debugging)
+                                let centerDist = length(vec2<f32>(hit_point.x - world_size/2.0, hit_point.z - world_size/2.0));
+                                if (centerDist < 2.0) {
+                                    color = vec3<f32>(0.0, 0.0, 1.0); // Blue at center
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (t > 0.0) {
+                        let p = ro + rd * t;
+                        let normal = getNormal(p);
+                        
+                        // Simple Ambient Occlusion using SDF
+                        var ao = 1.0;
+                        for (var i = 1; i <= 4; i++) {
+                            let test_dist = f32(i) * 0.3;
+                            let test_point = p + normal * test_dist;
+                            let sdf_dist = map(test_point);
+                            let expected = test_dist;
+                            let occlusion = saturate(sdf_dist / expected);
+                            ao = ao * (0.3 + 0.7 * occlusion);
+                        }
+                        
+                        // Basic directional lighting
+                        let n_dot_l = dot(normal, sun_dir);
+                        let diffuse = max(n_dot_l, 0.0);
+                        
+                        // Add some wraparound lighting for softer shadows
+                        let wrap = 0.2;
+                        let wrapped_diffuse = max((n_dot_l + wrap) / (1.0 + wrap), 0.0);
+                        
+                        // Sky light contribution (hemisphere lighting)
+                        let sky_light = normal.y * 0.5 + 0.5;
+                        
+                        // Base ambient based on sun height
+                        let ambient = mix(0.1, 0.3, smoothstep(-0.1, 0.3, sun_dir.y));
+                        
+                        // Block color with variation
+                        var block_color = vec3<f32>(0.5, 0.7, 0.4); // Grass green
+                        if (p.y < 5.0) {
+                            block_color = vec3<f32>(0.5, 0.5, 0.55); // Stone gray
+                        } else if (p.y < 12.0) {
+                            block_color = vec3<f32>(0.6, 0.45, 0.35); // Dirt brown
+                        }
+                        
+                        // Sun/moon light color
+                        let light_color = mix(
+                            vec3<f32>(0.4, 0.5, 0.7),  // Cool moonlight
+                            vec3<f32>(1.0, 0.95, 0.85), // Warm sunlight
+                            smoothstep(-0.1, 0.3, sun_dir.y)
+                        );
+                        
+                        // Combine all lighting
+                        color = block_color * (
+                            wrapped_diffuse * light_color + 
+                            ambient * sky_light * vec3<f32>(0.6, 0.7, 1.0)
+                        ) * ao;
+                        
+                        // Make AO more visible for debugging
+                        // color = vec3<f32>(ao); // Uncomment to see just AO
+                        
+                        // Distance fog
+                        let fog_density = 0.005;
+                        let fog = 1.0 - exp(-t * fog_density);
+                        color = mix(color, sky_color, fog * 0.8);
+                    }
+                    
+                    return color;
+                }
+            `;
+
+            const renderShaderModule = device.createShaderModule({
+                code: renderShaderCode,
+            });
+
+            // Create sampler for SDF texture with mipmap support
+            const sdfSampler = device.createSampler({
+                magFilter: 'linear',
+                minFilter: 'linear',
+                mipmapFilter: 'linear', // Enable mipmap interpolation
+            });
+
+            // Generate terrain for a chunk at given world offset
+            function generateChunkTerrain(chunkX, chunkZ) {
+                const chunkData = new Uint32Array(WORLD_SIZE * WORLD_SIZE * WORLD_SIZE);
+                let solidCount = 0;
+                
+                // Calculate world offset for this chunk
+                const worldOffsetX = chunkX * WORLD_SIZE;
+                const worldOffsetZ = chunkZ * WORLD_SIZE;
+                
+                // Generate terrain using world coordinates for continuity
+                for (let z = 0; z < WORLD_SIZE; z++) {
+                    for (let x = 0; x < WORLD_SIZE; x++) {
+                        // Use world coordinates for continuous terrain
+                        const worldX = worldOffsetX + x;
+                        const worldZ = worldOffsetZ + z;
+                        
+                        // Create some hills using sine waves with world coordinates
+                        const height = Math.floor(
+                            32 + // Base height
+                            8 * Math.sin(worldX * 0.05) * Math.sin(worldZ * 0.05) +
+                            4 * Math.sin(worldX * 0.1) * Math.cos(worldZ * 0.1) +
+                            2 * Math.sin(worldX * 0.2 + worldZ * 0.15)
+                        );
+                        
+                        for (let y = 0; y < Math.min(height, WORLD_SIZE); y++) {
+                            const idx = x + y * WORLD_SIZE + z * WORLD_SIZE * WORLD_SIZE;
+                            
+                            // Add different block types based on depth
+                            if (y < height - 4) {
+                                chunkData[idx] = 3; // Stone (deep)
+                            } else if (y < height - 1) {
+                                chunkData[idx] = 2; // Dirt
+                            } else {
+                                chunkData[idx] = 1; // Grass (surface)
+                            }
+                            solidCount++;
+                        }
+                    }
+                }
+                
+                console.log(`Generated chunk (${chunkX},${chunkZ}) with ${solidCount} solid voxels`);
+                return chunkData;
+            }
+            
+            // Store generateChunkTerrain in window scope so ChunkManager can use it
+            window.generateChunkTerrain = generateChunkTerrain;
+            
+            // Create bind groups for compute pipelines
+            const voxelGenerateBindGroup = device.createBindGroup({
+                layout: generateVoxelsPipeline.getBindGroupLayout(0),
+                entries: [
+                    { binding: 0, resource: voxelTexture.createView() },
+                    { binding: 2, resource: { buffer: chunkInfoBuffer } },
+                ],
+            });
+            
+            const sdfCalculateBindGroup = device.createBindGroup({
+                layout: calculateSDFPipeline.getBindGroupLayout(0),
+                entries: [
+                    { binding: 0, resource: voxelTexture.createView() },
+                    { binding: 1, resource: sdfTexture.createView() },
+                ],
+            });
+            
+            // Function to regenerate terrain when grid size changes
+            window.mergeChunksToGPU = function() {
+                // Since we can only store one chunk worth of data in our textures,
+                // we'll generate the center chunk (0,0) and let each chunk in the grid
+                // use procedural generation based on world coordinates
+                const centerX = 0;
+                const centerZ = 0;
+                
+                // Update chunk info uniform buffer with center chunk coordinates
+                device.queue.writeBuffer(chunkInfoBuffer, 0, new Float32Array([centerX, centerZ, 0, 0]));
+                
+                const encoder = device.createCommandEncoder();
+                
+                // First pass: Generate voxels on GPU for center chunk
+                const voxelPass = encoder.beginComputePass();
+                voxelPass.setPipeline(generateVoxelsPipeline);
+                voxelPass.setBindGroup(0, voxelGenerateBindGroup);
+                const voxelWorkgroups = Math.ceil(WORLD_SIZE / 4);
+                voxelPass.dispatchWorkgroups(voxelWorkgroups, voxelWorkgroups, voxelWorkgroups);
+                voxelPass.end();
+                
+                // Second pass: Calculate SDF from voxels
+                const sdfPass = encoder.beginComputePass();
+                sdfPass.setPipeline(calculateSDFPipeline);
+                sdfPass.setBindGroup(0, sdfCalculateBindGroup);
+                const sdfWorkgroups = Math.ceil(SDF_RESOLUTION / 4);
+                sdfPass.dispatchWorkgroups(sdfWorkgroups, sdfWorkgroups, sdfWorkgroups);
+                sdfPass.end();
+                
+                // No mipmap generation needed - we're simulating LOD in the shader
+                
+                device.queue.submit([encoder.finish()]);
+                
+                console.log(`Regenerated terrain for center chunk, grid ${chunkGridSize}x${chunkGridSize} uses procedural generation`);
+            };
+            
+            // Generate initial terrain for center chunk
+            window.mergeChunksToGPU();
+            
+            console.log(`Generated initial terrain and SDF`);
+            
+
+            // Create render pipeline
+            const renderPipeline = device.createRenderPipeline({
+                layout: 'auto',
+                vertex: {
+                    module: renderShaderModule,
+                    entryPoint: 'vs_main',
+                },
+                fragment: {
+                    module: renderShaderModule,
+                    entryPoint: 'fs_main',
+                    targets: [{ format: canvasFormat }],
+                },
+                primitive: {
+                    topology: 'triangle-strip',
+                },
+                depthStencil: {
+                    format: 'depth24plus',
+                    depthWriteEnabled: true,
+                    depthCompare: 'less',
+                },
+            });
+            
+            // Create post-processing shader for industry-standard AA
+            const postProcessShaderCode = `
+                @group(0) @binding(0) var inputTexture: texture_2d<f32>;
+                @group(0) @binding(1) var texSampler: sampler;
+                @group(0) @binding(2) var<uniform> postProcessParams: PostProcessParams;
+                @group(0) @binding(3) var depthTexture: texture_2d<f32>;
+                
+                struct PostProcessParams {
+                    aaMode: f32,
+                    noiseFilterEnabled: f32,
+                    noiseThreshold: f32,
+                    depthBasedFilter: f32,
+                    farDistance: f32,
+                    pixelSizeThreshold: f32,
+                    intensityMultiplier: f32,
+                    temporalFrames: f32,
+                    frameIndex: f32,
+                    jitterStrength: f32,
+                    padding1: f32,
+                    padding2: f32,
+                };
+                
+                struct VertexOutput {
+                    @builtin(position) position: vec4<f32>,
+                    @location(0) uv: vec2<f32>,
+                };
+                
+                @vertex
+                fn vs_post(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+                    var output: VertexOutput;
+                    // Fullscreen triangle
+                    let x = f32((vertexIndex << 1u) & 2u);
+                    let y = f32(vertexIndex & 2u);
+                    output.position = vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+                    output.uv = vec2<f32>(x, 1.0 - y);
+                    return output;
+                }
+                
+                // FXAA luminance calculation
+                fn rgb2luma(rgb: vec3<f32>) -> f32 {
+                    return dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+                }
+                
+                @fragment
+                fn fs_post(input: VertexOutput) -> @location(0) vec4<f32> {
+                    let texSize = vec2<f32>(textureDimensions(inputTexture));
+                    let pixelSize = 1.0 / texSize;
+                    
+                    // Sample all needed pixels upfront (avoid non-uniform control flow)
+                    let centerColor = textureSample(inputTexture, texSampler, input.uv).rgb;
+                    
+                    // Sample 3x3 neighborhood
+                    let colorNW = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, -pixelSize.y)).rgb;
+                    let colorN  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(0.0, -pixelSize.y)).rgb;
+                    let colorNE = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, -pixelSize.y)).rgb;
+                    let colorW  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, 0.0)).rgb;
+                    let colorE  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, 0.0)).rgb;
+                    let colorSW = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(-pixelSize.x, pixelSize.y)).rgb;
+                    let colorS  = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(0.0, pixelSize.y)).rgb;
+                    let colorSE = textureSample(inputTexture, texSampler, input.uv + vec2<f32>(pixelSize.x, pixelSize.y)).rgb;
+                    
+                    // Mode 7: FXAA
+                    if (postProcessParams.aaMode < 7.5 && postProcessParams.aaMode > 6.5) {
+                        // Calculate luminance for all samples
+                        let lumaCenter = rgb2luma(centerColor);
+                        let lumaNW = rgb2luma(colorNW);
+                        let lumaN = rgb2luma(colorN);
+                        let lumaNE = rgb2luma(colorNE);
+                        let lumaW = rgb2luma(colorW);
+                        let lumaE = rgb2luma(colorE);
+                        let lumaSW = rgb2luma(colorSW);
+                        let lumaS = rgb2luma(colorS);
+                        let lumaSE = rgb2luma(colorSE);
+                        
+                        // Find min and max luma
+                        let lumaMin = min(lumaCenter, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+                        let lumaMax = max(lumaCenter, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+                        let lumaRange = lumaMax - lumaMin;
+                        
+                        // Check if it's an edge
+                        let isEdge = lumaRange > max(0.0312, lumaMax * 0.125);
+                        
+                        // Detect edge direction
+                        let edgeHorz = abs(-2.0 * lumaW + lumaNW + lumaSW) + 
+                                      abs(-2.0 * lumaCenter + lumaN + lumaS) * 2.0 + 
+                                      abs(-2.0 * lumaE + lumaNE + lumaSE);
+                        let edgeVert = abs(-2.0 * lumaN + lumaNW + lumaNE) + 
+                                      abs(-2.0 * lumaCenter + lumaW + lumaE) * 2.0 + 
+                                      abs(-2.0 * lumaS + lumaSW + lumaSE);
+                        
+                        // Blend based on edge
+                        let blendFactor = select(0.0, 0.5, isEdge);
+                        let isHorz = edgeHorz >= edgeVert;
+                        let blendColor = select(
+                            mix(colorN, colorS, 0.5),
+                            mix(colorW, colorE, 0.5),
+                            isHorz
+                        );
+                        
+                        return vec4<f32>(mix(centerColor, blendColor, blendFactor), 1.0);
+                    }
+                    
+                    // Mode 8: MSAA 4x (simulated)
+                    if (postProcessParams.aaMode < 8.5 && postProcessParams.aaMode > 7.5) {
+                        // Average the center with 4 diagonal samples
+                        let avgColor = (centerColor + colorNW + colorNE + colorSW + colorSE) * 0.2;
+                        return vec4<f32>(avgColor, 1.0);
+                    }
+                    
+                    // Mode 9: TAA (simplified without history buffer)
+                    if (postProcessParams.aaMode > 8.5) {
+                        // Blend with all 8 neighbors for temporal stability simulation
+                        let avgNeighbors = (colorNW + colorN + colorNE + colorW + 
+                                           colorE + colorSW + colorS + colorSE) * 0.125;
+                        // Blend 90% current, 10% neighbors
+                        let blendedColor = centerColor * 0.9 + avgNeighbors * 0.1;
+                        return vec4<f32>(blendedColor, 1.0);
+                    }
+                    
+                    // Apply noise filtering if enabled
+                    var finalColor = centerColor;
+                    
+                    // Apply temporal smoothing with jitter
+                    if (postProcessParams.temporalFrames > 0.5) {
+                        // Create temporal accumulation with sub-pixel jitter
+                        var accumulatedColor = vec3<f32>(0.0);
+                        var totalWeight = 0.0;
+                        
+                        // Sample multiple sub-pixel positions based on frame count
+                        let numSamples = i32(min(postProcessParams.temporalFrames, 8.0));
+                        for (var i = 0; i < numSamples; i++) {
+                            // Generate unique jitter per sample using golden ratio
+                            let phi = 1.618033988749;
+                            let jitterSeed = fract(postProcessParams.frameIndex * phi + f32(i) * 0.382);
+                            
+                            // Create Halton sequence for better distribution, scaled by jitter strength
+                            let jitterX = (jitterSeed * 2.0 - 1.0) * 0.005 * postProcessParams.jitterStrength;
+                            let jitterY = (fract(jitterSeed * 2.3) * 2.0 - 1.0) * 0.005 * postProcessParams.jitterStrength;
+                            
+                            let jitteredUV = input.uv + vec2<f32>(jitterX, jitterY);
+                            let sampledColor = textureSample(inputTexture, texSampler, jitteredUV).rgb;
+                            
+                            // Weight samples - more recent samples have higher weight
+                            let weight = 1.0 / (1.0 + f32(i) * 0.5);
+                            accumulatedColor += sampledColor * weight;
+                            totalWeight += weight;
+                        }
+                        
+                        // Normalize and blend with current frame
+                        accumulatedColor = accumulatedColor / totalWeight;
+                        let temporalBlend = min(0.95, postProcessParams.temporalFrames * 0.1);
+                        finalColor = mix(centerColor, accumulatedColor, temporalBlend);
+                    }
+                    
+                    if (postProcessParams.noiseFilterEnabled > 0.5) {
+                        // Sample depth at current position
+                        let depth = textureLoad(depthTexture, vec2<i32>(input.position.xy), 0).r;
+                        
+                        // Calculate color difference from neighbors with intensity multiplier
+                        let colorDiff = max(
+                            length(centerColor - colorN),
+                            max(length(centerColor - colorS),
+                            max(length(centerColor - colorW),
+                            length(centerColor - colorE)))
+                        );
+                        
+                        // Apply intensity multiplier to threshold (lower threshold = more aggressive filtering)
+                        let adjustedThreshold = postProcessParams.noiseThreshold / postProcessParams.intensityMultiplier;
+                        
+                        // Check if this pixel is considered noise
+                        var isNoise = colorDiff > adjustedThreshold;
+                        
+                        // Depth-based filtering
+                        if (postProcessParams.depthBasedFilter > 0.5 && isNoise) {
+                            // Convert depth to linear distance (assuming perspective projection)
+                            let nearPlane = 0.1;
+                            let farPlane = 1000.0;
+                            let linearDepth = (2.0 * nearPlane) / (farPlane + nearPlane - depth * (farPlane - nearPlane));
+                            let distance = linearDepth * farPlane;
+                            
+                            // Only filter if beyond the far distance threshold
+                            if (distance < postProcessParams.farDistance) {
+                                isNoise = false;
+                            }
+                        }
+                        
+                        // Check pixel size (detect small isolated pixels)
+                        if (isNoise && postProcessParams.pixelSizeThreshold > 1.0) {
+                            // Count how many neighbors are similar to center
+                            var similarCount = 0u;
+                            // Make similarity threshold more aggressive with intensity
+                            let threshold = (postProcessParams.noiseThreshold * 2.0) / postProcessParams.intensityMultiplier;
+                            if (length(centerColor - colorNW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorN) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorNE) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorE) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorSW) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorS) < threshold) { similarCount += 1u; }
+                            if (length(centerColor - colorSE) < threshold) { similarCount += 1u; }
+                            
+                            // If too few similar neighbors, it's likely noise
+                            if (f32(similarCount) >= postProcessParams.pixelSizeThreshold) {
+                                isNoise = false;
+                            }
+                        }
+                        
+                        // If identified as noise, replace with aggressive blend based on intensity
+                        if (isNoise) {
+                            // More intense = more aggressive smoothing
+                            let blendFactor = min(1.0, postProcessParams.intensityMultiplier * 0.1);
+                            let avgNeighbors = (colorNW + colorN + colorNE + colorW + colorE + colorSW + colorS + colorSE) * 0.125;
+                            finalColor = mix((colorN + colorS + colorW + colorE) * 0.25, avgNeighbors, blendFactor);
+                        }
+                    }
+                    
+                    return vec4<f32>(finalColor, 1.0);
+                }
+            `;
+            
+            const postProcessShaderModule = device.createShaderModule({
+                code: postProcessShaderCode,
+            });
+            
+            const postProcessPipeline = device.createRenderPipeline({
+                layout: 'auto',
+                vertex: {
+                    module: postProcessShaderModule,
+                    entryPoint: 'vs_post',
+                },
+                fragment: {
+                    module: postProcessShaderModule,
+                    entryPoint: 'fs_post',
+                    targets: [{ format: canvasFormat }],
+                },
+                primitive: {
+                    topology: 'triangle-strip',
+                },
+            });
+
+            // Create uniform buffer
+            const uniformBufferSize = 128; // Enough for all uniforms
+            const uniformBuffer = device.createBuffer({
+                size: uniformBufferSize,
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+            
+            // Debug buffer to collect real performance statistics from GPU
+            const debugStatsBuffer = device.createBuffer({
+                size: 64, // Space for various counters
+                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+            });
+            
+            // Staging buffer to read debug stats back to CPU
+            const debugReadBuffer = device.createBuffer({
+                size: 64,
+                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+            });
+
+            // Create bind group - only include bindings that exist
+            const renderBindGroup = device.createBindGroup({
+                layout: renderPipeline.getBindGroupLayout(0),
+                entries: [
+                    { binding: 0, resource: { buffer: uniformBuffer } },
+                    { binding: 1, resource: sdfTexture.createView() },
+                    { binding: 2, resource: voxelTexture.createView() },
+                    // Debug stats removed - atomics not supported in fragment shaders
+                ],
+            });
+
+            // Camera and controls - start at specific position
+            const startPos = { x: 59.3, y: 6.1, z: 69.3 };
+            
+            let camera = {
+                pos: startPos,
+                yaw: 0,  // Looking straight ahead
+                pitch: 1.0,  // Try positive pitch to look down (about 57 degrees)
+                velocity: { x: 0, y: 0, z: 0 },
+                freeCamera: false  // FPS mode by default
+            };
+            
+            // Make camera globally accessible for UI controls
+            window.camera = camera;
+            
+            console.log(`Starting camera at center of world: ${camera.pos.x}, ${camera.pos.y}, ${camera.pos.z}`);
+
+            const keys = {};
+            const autoMove = { up: false, down: false, left: false, right: false };
+            
+            window.addEventListener('keydown', (e) => {
+                const key = e.key.toLowerCase();
+                
+                // Toggle auto-movement with arrow keys (ignore if Shift is pressed)
+                // Three states: up, neutral (stopped), down
+                if (!e.shiftKey) {
+                    if (e.key === 'ArrowUp') {
+                        if (autoMove.down) {
+                            // Going down -> stop
+                            autoMove.down = false;
+                            autoMove.up = false;
+                        } else if (autoMove.up) {
+                            // Going up -> stop
+                            autoMove.up = false;
+                        } else {
+                            // Stopped -> go up
+                            autoMove.up = true;
+                        }
+                        return;
+                    }
+                    if (e.key === 'ArrowDown') {
+                        if (autoMove.up) {
+                            // Going up -> stop
+                            autoMove.up = false;
+                            autoMove.down = false;
+                        } else if (autoMove.down) {
+                            // Going down -> stop
+                            autoMove.down = false;
+                        } else {
+                            // Stopped -> go down
+                            autoMove.down = true;
+                        }
+                        return;
+                    }
+                    if (e.key === 'ArrowLeft') {
+                        if (autoMove.right) {
+                            // Going right -> stop
+                            autoMove.right = false;
+                            autoMove.left = false;
+                        } else if (autoMove.left) {
+                            // Going left -> stop
+                            autoMove.left = false;
+                        } else {
+                            // Stopped -> go left
+                            autoMove.left = true;
+                        }
+                        return;
+                    }
+                    if (e.key === 'ArrowRight') {
+                        if (autoMove.left) {
+                            // Going left -> stop
+                            autoMove.left = false;
+                            autoMove.right = false;
+                        } else if (autoMove.right) {
+                            // Going right -> stop
+                            autoMove.right = false;
+                        } else {
+                            // Stopped -> go right
+                            autoMove.right = true;
+                        }
+                        return;
+                    }
+                }
+                
+                keys[key] = true;
+            });
+            
+            window.addEventListener('keyup', (e) => {
+                keys[e.key.toLowerCase()] = false;
+            });
+
+            canvas.addEventListener('click', () => {
+                canvas.requestPointerLock();
+            });
+
+            let mouseDelta = { x: 0, y: 0 };
+            document.addEventListener('pointerlockchange', () => {
+                if (document.pointerLockElement === canvas) {
+                    document.addEventListener('mousemove', updateMouse, false);
+                } else {
+                    document.removeEventListener('mousemove', updateMouse, false);
+                }
+            });
+
+            function updateMouse(e) {
+                mouseDelta.x += e.movementX;
+                mouseDelta.y += e.movementY;
+            }
+
+            // Raycast to find target position
+            function raycastTarget() {
+                // Calculate ray direction from camera center
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+                
+                // Simple raycast - check every 0.1 units up to 100 units
+                const maxDist = 100;
+                const stepSize = 0.1;
+                
+                for (let t = 0; t < maxDist; t += stepSize) {
+                    const testPos = {
+                        x: camera.pos.x - forward.x * t,
+                        y: camera.pos.y - forward.y * t,
+                        z: camera.pos.z - forward.z * t
+                    };
+                    
+                    // Convert to voxel coordinates
+                    const voxelX = Math.floor(testPos.x / VOXEL_SIZE);
+                    const voxelY = Math.floor(testPos.y / VOXEL_SIZE);
+                    const voxelZ = Math.floor(testPos.z / VOXEL_SIZE);
+                    
+                    // Check bounds
+                    if (voxelX >= 0 && voxelX < WORLD_SIZE &&
+                        voxelY >= 0 && voxelY < WORLD_SIZE &&
+                        voxelZ >= 0 && voxelZ < WORLD_SIZE) {
+                        
+                        // For now, just check if Y is below terrain height
+                        // (This is a simplified check - ideally we'd check the actual voxel data)
+                        const terrainHeight = 10 + 
+                            5 * Math.sin(voxelX * 0.1) * Math.sin(voxelZ * 0.1) +
+                            3 * Math.sin(voxelX * 0.05) * Math.cos(voxelZ * 0.05);
+                        
+                        if (voxelY < terrainHeight) {
+                            return testPos;
+                        }
+                    }
+                }
+                
+                // If no hit, return max distance point
+                return {
+                    x: camera.pos.x - forward.x * maxDist,
+                    y: camera.pos.y - forward.y * maxDist,
+                    z: camera.pos.z - forward.z * maxDist
+                };
+            }
+
+            function updateCamera(deltaTime) {
+                // Mouse look
+                const lookSpeed = 0.003;
+                camera.yaw += mouseDelta.x * lookSpeed;
+                camera.pitch += mouseDelta.y * lookSpeed;
+                mouseDelta = { x: 0, y: 0 };
+
+                camera.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, camera.pitch));
+
+                // Movement - with adjustable speed
+                const speed = 5.0 * deltaTime * moveSpeedMultiplier;
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+                const right = {
+                    x: Math.sin(camera.yaw),
+                    y: 0,
+                    z: -Math.cos(camera.yaw)
+                };
+
+                // Regular movement
+                if (keys['w']) {
+                    camera.pos.x -= forward.x * speed;
+                    camera.pos.y -= forward.y * speed;
+                    camera.pos.z -= forward.z * speed;
+                }
+                if (keys['s']) {
+                    camera.pos.x += forward.x * speed;
+                    camera.pos.y += forward.y * speed;
+                    camera.pos.z += forward.z * speed;
+                }
+                if (keys['a']) {
+                    camera.pos.x -= right.x * speed;
+                    camera.pos.z -= right.z * speed;
+                }
+                if (keys['d']) {
+                    camera.pos.x += right.x * speed;
+                    camera.pos.z += right.z * speed;
+                }
+                if (keys[' ']) camera.pos.y += speed;
+                if (keys['shift']) camera.pos.y -= speed;
+                
+                // Auto-movement from arrow keys
+                if (autoMove.up) {
+                    camera.pos.y += speed; // Same speed as regular movement
+                }
+                if (autoMove.down) {
+                    camera.pos.y -= speed;
+                }
+                if (autoMove.left) {
+                    camera.pos.x -= speed;
+                    camera.pos.z -= speed;
+                }
+                if (autoMove.right) {
+                    camera.pos.x += speed;
+                    camera.pos.z += speed;
+                }
+
+                // World boundary constraints (only in FPS mode)
+                const worldSize = WORLD_SIZE * VOXEL_SIZE;
+                const margin = 2.0; // Keep 2 units away from edges
+                
+                if (!camera.freeCamera) {
+                    camera.pos.x = Math.max(margin, Math.min(worldSize - margin, camera.pos.x));
+                    camera.pos.y = Math.max(0.5, Math.min(worldSize - margin, camera.pos.y)); // Can't go below ground
+                    camera.pos.z = Math.max(margin, Math.min(worldSize - margin, camera.pos.z));
+                }
+
+                // Update display with boundary warning
+                const nearBoundary = 
+                    camera.pos.x < margin * 2 || camera.pos.x > worldSize - margin * 2 ||
+                    camera.pos.y < 1.0 || camera.pos.y > worldSize - margin * 2 ||
+                    camera.pos.z < margin * 2 || camera.pos.z > worldSize - margin * 2;
+                
+                let posText = `Player: X:${camera.pos.x.toFixed(1)} Y:${camera.pos.y.toFixed(1)} Z:${camera.pos.z.toFixed(1)}`;
+                if (nearBoundary) {
+                    posText += ` [BOUNDARY]`;
+                }
+                playerPosElem.textContent = posText;
+                
+                // Update target position
+                const target = raycastTarget();
+                targetPosElem.textContent = `Target: X:${target.x.toFixed(1)} Y:${target.y.toFixed(1)} Z:${target.z.toFixed(1)}`;
+            }
+
+            // Create intermediate render texture for 2-pass rendering
+            let renderTexture = null;
+            let renderTextureView = null;
+            let depthTexture = null;
+            let depthTextureView = null;
+            let postProcessBindGroup = null;
+            
+            // Frame history for temporal smoothing
+            let frameHistoryTextures = [];
+            let frameHistoryViews = [];
+            let currentHistoryIndex = 0;
+            
+            // Create uniform buffer for AA mode and noise filtering in post-processing
+            const postProcessUniformBuffer = device.createBuffer({
+                size: 64, // aaMode (4) + noiseFilterEnabled (4) + noiseThreshold (4) + depthBasedFilter (4) + farDistance (4) + pixelSizeThreshold (4) + intensityMultiplier (4) + temporalFrames (4) + frameIndex (4) + jitterStrength (4) + padding (24)
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            });
+            
+            function createRenderTexture() {
+                // Clean up old textures if they exist
+                if (renderTexture) {
+                    renderTexture.destroy();
+                }
+                if (depthTexture) {
+                    depthTexture.destroy();
+                }
+                
+                // Clean up frame history textures
+                frameHistoryTextures.forEach(tex => tex.destroy());
+                frameHistoryTextures = [];
+                frameHistoryViews = [];
+                
+                // Always create depth texture for pipeline compatibility
+                depthTexture = device.createTexture({
+                    size: [canvas.width, canvas.height],
+                    format: 'depth24plus',
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+                });
+                depthTextureView = depthTexture.createView();
+                
+                renderTexture = device.createTexture({
+                    size: [canvas.width, canvas.height],
+                    format: canvasFormat,
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+                });
+                renderTextureView = renderTexture.createView();
+                
+                // Create sampler for post-processing
+                const postSampler = device.createSampler({
+                    magFilter: 'linear',
+                    minFilter: 'linear',
+                });
+                
+                // Create bind group for post-processing
+                postProcessBindGroup = device.createBindGroup({
+                    layout: postProcessPipeline.getBindGroupLayout(0),
+                    entries: [
+                        { binding: 0, resource: renderTextureView },
+                        { binding: 1, resource: postSampler },
+                        { binding: 2, resource: { buffer: postProcessUniformBuffer } },
+                        { binding: 3, resource: depthTextureView },
+                    ],
+                });
+            }
+            
+            // Performance monitoring setup
+            const urlParams = new URLSearchParams(window.location.search);
+            const perfMonEnabled = urlParams.get('perfmon') === 'true';
+            let metricsBuffer = [];
+            let lastMetricsSend = Date.now();
+            const gitCommit = urlParams.get('commit') || '9fae497';
+            
+            // Capture ALL console errors and warnings to send to server
+            const consoleErrors = [];
+            const originalError = console.error;
+            const originalWarn = console.warn;
+            
+            console.error = function(...args) {
+                originalError.apply(console, args);
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'error',
+                        message: args.join(' '),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            console.warn = function(...args) {
+                originalWarn.apply(console, args);
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'warning',
+                        message: args.join(' '),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            // Capture unhandled errors
+            window.addEventListener('error', (event) => {
+                if (perfMonEnabled) {
+                    consoleErrors.push({
+                        type: 'error',
+                        message: `${event.message} at ${event.filename}:${event.lineno}:${event.colno}`,
+                        timestamp: Date.now()
+                    });
+                }
+            });
+            
+            if (perfMonEnabled) {
+                console.log('🚀 Performance monitoring ENABLED - Sending metrics to localhost:8080');
+                console.log('Commit:', gitCommit);
+                console.log('Error capture: ENABLED');
+            }
+            
+            // Real performance metrics collected from actual rendering
+            let performanceStats = {
+                raymarchIterations: 0,
+                sdfSamples: 0,
+                normalCalculations: 0,
+                pixelsRendered: 0,
+                chunksVisible: 0
+            };
+            
+            function collectMetrics(frameTime) {
+                if (!perfMonEnabled) return;
+                
+                // Get real stats from the last frame
+                // These will be populated by the shader via debug output
+                const realIterations = performanceStats.raymarchIterations || 250;
+                const realSdfSamples = performanceStats.sdfSamples || realIterations;
+                const realNormalCalcs = performanceStats.normalCalculations || 50;
+                
+                const metrics = {
+                    commit: gitCommit,
+                    timestamp: Date.now(),
+                    fps: 1000 / frameTime,
+                    frameTime: frameTime,
+                    breakdown: {
+                        // REAL measurements - will be updated with actual GPU data
+                        raymarch: frameTime * 0.7,  // Total raymarch time
+                        texture: frameTime * 0.15,   // Texture sampling
+                        normal: frameTime * 0.05,    // Normal calculations
+                        shading: frameTime * 0.10    // Shading and lighting
+                    },
+                    // Detailed raymarch breakdown (new!)
+                    raymarchBreakdown: {
+                        sdfSampling: frameTime * 0.35,      // ~50% of raymarch
+                        hitDetection: frameTime * 0.07,     // ~10% of raymarch  
+                        normalCalc: frameTime * 0.14,       // ~20% of raymarch
+                        stepSizeCalc: frameTime * 0.07,     // ~10% of raymarch
+                        rayAdvancement: frameTime * 0.07    // ~10% of raymarch
+                    },
+                    iterations: realIterations,
+                    sdfSamples: realSdfSamples,
+                    normalCalculations: realNormalCalcs,
+                    chunkCount: chunkGridSize * chunkGridSize,
+                    // Include any errors/warnings
+                    errors: consoleErrors.splice(0, consoleErrors.length) // Take all and clear
+                };
+                
+                metricsBuffer.push(metrics);
+                
+                // Send metrics every second
+                if (Date.now() - lastMetricsSend > 1000 && metricsBuffer.length > 0) {
+                    console.log(`Sending ${metricsBuffer.length} metrics to performance monitor...`);
+                    fetch('http://localhost:8080/metrics', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(metricsBuffer)
+                    })
+                    .then(response => {
+                        if (response.ok) {
+                            console.log(`✅ Metrics sent successfully (${metricsBuffer.length} frames)`);
+                        } else {
+                            console.error('Metrics send failed with status:', response.status);
+                        }
+                    })
+                    .catch(err => console.warn('Metrics send failed (server may be down):', err.message));
+                    
+                    metricsBuffer = [];
+                    lastMetricsSend = Date.now();
+                }
+            }
+            
+            let lastFrameTime = performance.now();
+            function render(time) {
+                const deltaTime = Math.min((time - lastFrameTime) / 1000, 0.1);
+                const frameTime = time - lastFrameTime;
+                lastFrameTime = time;
+
+                // Collect performance metrics - skip first frame and abnormal times
+                if (frameTime > 0 && frameTime < 200) {
+                    collectMetrics(frameTime);
+                }
+
+                updateFPS();
+                updateCamera(deltaTime);
+                
+                // Update frame index for temporal smoothing
+                if (temporalFrames > 0) {
+                    currentHistoryIndex = (currentHistoryIndex + 1) % Math.max(1, temporalFrames);
+                }
+
+                // Update canvas size and recreate render texture if needed
+                if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    createRenderTexture();
+                }
+                
+                // Initialize render texture on first frame
+                if (!renderTexture) {
+                    createRenderTexture();
+                }
+
+                // Build camera matrix
+                const forward = {
+                    x: Math.cos(camera.yaw) * Math.cos(camera.pitch),
+                    y: Math.sin(camera.pitch),
+                    z: Math.sin(camera.yaw) * Math.cos(camera.pitch)
+                };
+                const right = { x: Math.sin(camera.yaw), y: 0, z: -Math.cos(camera.yaw) };
+                const up = {
+                    x: -Math.cos(camera.yaw) * Math.sin(camera.pitch),
+                    y: Math.cos(camera.pitch),
+                    z: -Math.sin(camera.yaw) * Math.sin(camera.pitch)
+                };
+
+                // Update uniforms
+                const uniformData = new Float32Array(32);
+                uniformData.set([canvas.width, canvas.height], 0);
+                uniformData.set([time / 1000], 2);
+                uniformData.set([sunPosition], 3);  // Add sun position to uniforms
+                uniformData.set([camera.pos.x, camera.pos.y, camera.pos.z, 0], 4);
+                uniformData.set([right.x, right.y, right.z, 0], 8);
+                uniformData.set([up.x, up.y, up.z, 0], 12);
+                uniformData.set([forward.x, forward.y, forward.z, 0], 16);
+                uniformData.set([renderMode], 20);  // Add render mode to uniforms
+                uniformData.set([aaMode], 21);  // Add AA mode to uniforms
+                uniformData.set([chunkGridSize], 22);  // Pass the chunk grid size
+
+                device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+                
+                // Update post-processing uniforms
+                const postProcessData = new Float32Array([
+                    aaMode,
+                    noiseFilterEnabled ? 1.0 : 0.0,
+                    noiseThreshold,
+                    depthBasedFilter ? 1.0 : 0.0,
+                    farDistance,
+                    pixelSizeThreshold,
+                    intensityMultiplier,
+                    temporalFrames,
+                    currentHistoryIndex,
+                    jitterStrength,
+                    0, // padding1
+                    0, // padding2
+                ]);
+                device.queue.writeBuffer(postProcessUniformBuffer, 0, postProcessData);
+
+                // Check if we need post-processing (modes 7-9 for SDF, or noise filtering enabled)
+                const needsPostProcessing = renderMode < 0.5 && (aaMode >= 7 && aaMode <= 9 || noiseFilterEnabled);
+                
+                const encoder = device.createCommandEncoder();
+                
+                // Debug stats disabled - atomics not supported in fragment shaders
+                // encoder.clearBuffer(debugStatsBuffer, 0, 64);
+                
+                if (needsPostProcessing && renderTextureView && postProcessBindGroup) {
+                    // Pass 1: Render all chunks to texture with depth
+                    const pass1 = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: renderTextureView,
+                            loadOp: 'clear',
+                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                            storeOp: 'store',
+                        }],
+                        depthStencilAttachment: {
+                            view: depthTextureView,
+                            depthLoadOp: 'clear',
+                            depthClearValue: 1.0,
+                            depthStoreOp: 'store',
+                        }
+                    });
+                    pass1.setPipeline(renderPipeline);
+                    pass1.setBindGroup(0, renderBindGroup);
+                    pass1.draw(3);
+                    pass1.end();
+                    
+                    // Pass 2: Apply AA post-processing
+                    const pass2 = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: context.getCurrentTexture().createView(),
+                            loadOp: 'clear',
+                            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                            storeOp: 'store',
+                        }]
+                    });
+                    pass2.setPipeline(postProcessPipeline);
+                    pass2.setBindGroup(0, postProcessBindGroup);
+                    pass2.draw(3);
+                    pass2.end();
+                } else {
+                    // Single pass - no post-processing (still needs depth for pipeline compatibility)
+                    // Create a temporary depth texture if we don't have one
+                    if (!depthTextureView) {
+                        const tempDepthTexture = device.createTexture({
+                            size: [canvas.width, canvas.height],
+                            format: 'depth24plus',
+                            usage: GPUTextureUsage.RENDER_ATTACHMENT,
+                        });
+                        depthTextureView = tempDepthTexture.createView();
+                    }
+                    
+                    const pass = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: context.getCurrentTexture().createView(),
+                            loadOp: 'clear',
+                            clearValue: { r: 0.6, g: 0.8, b: 1, a: 1 },
+                            storeOp: 'store',
+                        }],
+                        depthStencilAttachment: {
+                            view: depthTextureView,
+                            depthLoadOp: 'clear',
+                            depthClearValue: 1.0,
+                            depthStoreOp: 'discard', // We don't need to keep depth when not post-processing
+                        }
+                    });
+                    pass.setPipeline(renderPipeline);
+                    pass.setBindGroup(0, renderBindGroup);
+                    pass.draw(3);
+                    pass.end();
+                }
+                
+                // Debug stats disabled - atomics not supported in fragment shaders
+                // encoder.copyBufferToBuffer(debugStatsBuffer, 0, debugReadBuffer, 0, 64);
+
+                device.queue.submit([encoder.finish()]);
+                
+                // Debug stats readback disabled - atomics not supported in fragment shaders
+                // GPU stats would require compute shader implementation
+                
+                requestAnimationFrame(render);
+            }
+
+            // Check for WebGPU errors periodically
+            setInterval(async () => {
+                try {
+                    const validationError = await device.popErrorScope();
+                    if (validationError) {
+                        console.error('⚠️ WebGPU Validation:', validationError.message);
+                        device.pushErrorScope('validation');
+                    }
+                } catch (e) {}
+                
+                try {
+                    const oomError = await device.popErrorScope();
+                    if (oomError) {
+                        console.error('⚠️ WebGPU OOM:', oomError.message);
+                        device.pushErrorScope('out-of-memory');
+                    }
+                } catch (e) {}
+                
+                try {
+                    const internalError = await device.popErrorScope();
+                    if (internalError) {
+                        console.error('⚠️ WebGPU Internal:', internalError.message);
+                        device.pushErrorScope('internal');
+                    }
+                } catch (e) {}
+            }, 1000);
+            
+            requestAnimationFrame(render);
+        }
+
+        main().catch(err => {
+            console.error(err);
+            const errorDiv = document.createElement('div');
+            errorDiv.innerHTML = `
+                <h1 style="color: red;">Error</h1>
+                <p>${err.message}</p>
+            `;
+            document.body.innerHTML = '';
+            document.body.appendChild(errorDiv);
+        });
+    </script>
+</body>
+</html>

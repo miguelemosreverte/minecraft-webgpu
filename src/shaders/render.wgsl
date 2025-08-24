@@ -38,70 +38,122 @@ struct PerformanceStats {
 const WORLD_SIZE: i32 = 256;
 const VOXEL_SIZE: f32 = 1.0;
 
-// Box SDF sampling with nearest neighbor (sharp corners for Minecraft-like appearance)
-fn sample_sdf_box(pos: vec3<f32>) -> f32 {
-    // Normalize position to texture coordinates [0, 1]
-    let world_size = vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE;
-    let normalized_pos = pos / world_size;
+// Sample SDF for a single chunk at given offset
+fn sample_sdf_chunk(pos: vec3<f32>, chunk_x: f32, chunk_z: f32, use_smooth: bool) -> f32 {
+    // This chunk's position in world space
+    let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
+    let chunk_offset = vec3<f32>(chunk_x * chunk_size, 0.0, chunk_z * chunk_size);
     
-    // Check bounds
-    if (any(normalized_pos < vec3<f32>(0.0)) || any(normalized_pos > vec3<f32>(1.0))) {
+    // Convert from world position to local chunk position
+    let local_pos = pos - chunk_offset;
+    
+    // Check if position is outside chunk bounds
+    if (any(local_pos < vec3<f32>(0.0)) || any(local_pos >= vec3<f32>(chunk_size))) {
+        // Outside chunk bounds - return large distance
         return 100.0;
     }
     
-    // Use dynamic SDF resolution from uniforms
-    let sdf_res = uniforms.sdf_resolution;
-    
-    // Convert to texture coordinates and use nearest neighbor
-    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
-    let coord = vec3<i32>(round(tex_coords));
-    
-    // Clamp to valid texture bounds
-    let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
-    
-    // Sample with nearest neighbor (no interpolation for sharp corners)
-    return textureLoad(sdf_data, clamped_coord, 0).r;
-}
-
-// Smooth SDF sampling with trilinear interpolation
-fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
-    // Normalize position to texture coordinates [0, 1]
-    let world_size = vec3<f32>(f32(WORLD_SIZE)) * VOXEL_SIZE;
-    let normalized_pos = pos / world_size;
-    
-    // Check bounds
-    if (any(normalized_pos < vec3<f32>(0.0)) || any(normalized_pos > vec3<f32>(1.0))) {
-        return 100.0;
-    }
+    // Normalize to texture coordinates [0, 1]
+    let normalized_pos = local_pos / chunk_size;
     
     // Use dynamic SDF resolution from uniforms
     let sdf_res = uniforms.sdf_resolution;
     
     // Convert to texture coordinates
     let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
-    let coord0 = vec3<i32>(floor(tex_coords));
-    let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(i32(sdf_res) - 1));
-    let frac = fract(tex_coords);
     
-    // Sample 8 corners for trilinear interpolation
-    let v000 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord0.z), 0).r;
-    let v001 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord1.z), 0).r;
-    let v010 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord0.z), 0).r;
-    let v011 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord1.z), 0).r;
-    let v100 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord0.z), 0).r;
-    let v101 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord1.z), 0).r;
-    let v110 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord0.z), 0).r;
-    let v111 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord1.z), 0).r;
+    if (use_smooth) {
+        // Trilinear interpolation for smooth surfaces
+        let coord0 = vec3<i32>(floor(tex_coords));
+        let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(i32(sdf_res) - 1));
+        let frac = fract(tex_coords);
+        
+        // Sample 8 corners for trilinear interpolation
+        let v000 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord0.z), 0).r;
+        let v001 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord0.y, coord1.z), 0).r;
+        let v010 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord0.z), 0).r;
+        let v011 = textureLoad(sdf_data, vec3<i32>(coord0.x, coord1.y, coord1.z), 0).r;
+        let v100 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord0.z), 0).r;
+        let v101 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord0.y, coord1.z), 0).r;
+        let v110 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord0.z), 0).r;
+        let v111 = textureLoad(sdf_data, vec3<i32>(coord1.x, coord1.y, coord1.z), 0).r;
+        
+        // Trilinear interpolation
+        let v00 = mix(v000, v100, frac.x);
+        let v01 = mix(v001, v101, frac.x);
+        let v10 = mix(v010, v110, frac.x);
+        let v11 = mix(v011, v111, frac.x);
+        let v0 = mix(v00, v10, frac.y);
+        let v1 = mix(v01, v11, frac.y);
+        return mix(v0, v1, frac.z);
+    } else {
+        // Nearest neighbor for sharp corners
+        let coord = vec3<i32>(round(tex_coords));
+        let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
+        return textureLoad(sdf_data, clamped_coord, 0).r;
+    }
+}
+
+// Box SDF sampling with nearest neighbor (sharp corners for Minecraft-like appearance)
+fn sample_sdf_box(pos: vec3<f32>) -> f32 {
+    let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
+    let chunk_coord = floor(pos / chunk_size);
+    let half_grid = i32(uniforms.chunk_grid_size) / 2;
     
-    // Trilinear interpolation
-    let v00 = mix(v000, v100, frac.x);
-    let v01 = mix(v001, v101, frac.x);
-    let v10 = mix(v010, v110, frac.x);
-    let v11 = mix(v011, v111, frac.x);
-    let v0 = mix(v00, v10, frac.y);
-    let v1 = mix(v01, v11, frac.y);
+    // Fast path for single chunk in center
+    let local_in_chunk = pos - chunk_coord * chunk_size;
+    if (all(local_in_chunk > vec3<f32>(8.0)) && all(local_in_chunk < vec3<f32>(chunk_size - 8.0))) {
+        let cx = i32(chunk_coord.x);
+        let cz = i32(chunk_coord.z);
+        if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
+            return sample_sdf_chunk(pos, chunk_coord.x, chunk_coord.z, false);
+        }
+    }
     
-    return mix(v0, v1, frac.z);
+    // Near boundaries - sample neighbors  
+    var min_dist = 100.0;
+    for (var dx = -1; dx <= 1; dx++) {
+        for (var dz = -1; dz <= 1; dz++) {
+            let cx = i32(chunk_coord.x) + dx;
+            let cz = i32(chunk_coord.z) + dz;
+            if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
+                let dist = sample_sdf_chunk(pos, f32(cx), f32(cz), false);
+                min_dist = min(min_dist, dist);
+            }
+        }
+    }
+    return min_dist;
+}
+
+// Smooth SDF sampling with trilinear interpolation
+fn sample_sdf_smooth(pos: vec3<f32>) -> f32 {
+    let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
+    let chunk_coord = floor(pos / chunk_size);
+    let half_grid = i32(uniforms.chunk_grid_size) / 2;
+    
+    // Fast path for single chunk in center
+    let local_in_chunk = pos - chunk_coord * chunk_size;
+    if (all(local_in_chunk > vec3<f32>(8.0)) && all(local_in_chunk < vec3<f32>(chunk_size - 8.0))) {
+        let cx = i32(chunk_coord.x);
+        let cz = i32(chunk_coord.z);
+        if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
+            return sample_sdf_chunk(pos, chunk_coord.x, chunk_coord.z, true);
+        }
+    }
+    
+    // Near boundaries - sample neighbors  
+    var min_dist = 100.0;
+    for (var dx = -1; dx <= 1; dx++) {
+        for (var dz = -1; dz <= 1; dz++) {
+            let cx = i32(chunk_coord.x) + dx;
+            let cz = i32(chunk_coord.z) + dz;
+            if (cx >= -half_grid && cx <= half_grid && cz >= -half_grid && cz <= half_grid) {
+                let dist = sample_sdf_chunk(pos, f32(cx), f32(cz), true);
+                min_dist = min(min_dist, dist);
+            }
+        }
+    }
+    return min_dist;
 }
 
 // Main SDF sampling function with continuous LOD blending
