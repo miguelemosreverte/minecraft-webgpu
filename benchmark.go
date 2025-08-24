@@ -1582,6 +1582,7 @@ func generateAggregatedScenarioHTML(scenario string, lod string, benchmarks []Be
     <title>%s (LOD: %s) - Aggregated Results</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
 </head>
 <body class="bg-gray-900 text-gray-100">
     <div class="container mx-auto px-4 py-8 max-w-7xl">
