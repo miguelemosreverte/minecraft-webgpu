@@ -119,6 +119,27 @@ fn sample_sdf(pos: vec3<f32>) -> f32 {
     return mix(smooth_value, box_value, blend_factor);
 }
 
+// Optimized hybrid SDF sampling - uses ray direction heuristic instead of normals
+fn sample_sdf_hybrid(pos: vec3<f32>, ray_dir: vec3<f32>) -> f32 {
+    // Simple heuristic: use smooth SDF when ray is nearly horizontal (grazing)
+    // This prevents holes at horizons without expensive normal calculations
+    let vertical_component = abs(ray_dir.y);
+    
+    // If ray is mostly horizontal (grazing angles), use smooth
+    // Threshold: if vertical component < 0.3, we're likely at a grazing angle
+    if (vertical_component < 0.3 || uniforms.lod_level < 0.5) {
+        // Grazing angle or far: use smooth to prevent holes
+        return sample_sdf_smooth(pos);
+    } else {
+        // More vertical view and close: blend between smooth and box
+        // Use vertical component to control blending
+        let blend_factor = smoothstep(0.3, 0.5, vertical_component) * uniforms.lod_level;
+        let smooth_val = sample_sdf_smooth(pos);
+        let box_val = sample_sdf_box(pos);
+        return mix(smooth_val, box_val, blend_factor);
+    }
+}
+
 fn get_normal(p: vec3<f32>) -> vec3<f32> {
     // For box SDF (near LOD), use smooth sampling for normal calculation
     // to avoid discontinuities that break lighting
@@ -194,11 +215,16 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
     let max_iterations = 512u; // Balanced iteration count
     var last_sign = 1.0;
     
+    // Only use hybrid sampling when we're close AND not using forced LOD
+    // This avoids the performance penalty when it's not needed
+    let use_hybrid = uniforms.lod_level > 0.75 && uniforms.lod_level < 1.5;  // Only for auto-mode near
+    
     for (var i = 0u; i < max_iterations; i++) {
         result.iterations++;
         
         let p = ro + rd * t;
-        let d = sample_sdf(p);
+        // Use hybrid sampling when near, regular sampling when far
+        let d = select(sample_sdf(p), sample_sdf_hybrid(p, rd), use_hybrid);
         result.sdf_samples++;
         
         // Check for sign change (we crossed a surface)
@@ -210,7 +236,7 @@ fn raymarch_sdf(ro: vec3<f32>, rd: vec3<f32>) -> RayResult {
             for (var j = 0u; j < 10u; j++) { // More iterations for precision
                 let t_mid = (t_start + t_end) * 0.5;
                 let p_mid = ro + rd * t_mid;
-                let d_mid = sample_sdf(p_mid);
+                let d_mid = select(sample_sdf(p_mid), sample_sdf_hybrid(p_mid, rd), use_hybrid);
                 result.sdf_samples++;
                 if (sign(d_mid) == last_sign) {
                     t_start = t_mid;
