@@ -1224,8 +1224,8 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
         
         <!-- Reproducibility Commands -->
         <div class="bg-gray-800 p-4 rounded-lg mb-6">
-            <h3 class="text-sm text-gray-400 mb-2">Reproduce these results:</h3>
-            <div class="font-mono text-sm space-y-2">
+            <h3 class="text-sm text-gray-400 mb-2">📊 Reproduce benchmark results:</h3>
+            <div class="font-mono text-sm space-y-2 mb-4">
                 <div class="flex items-center">
                     <span class="text-gray-500 mr-2">$</span>
                     <code class="text-green-400">git checkout %s</code>
@@ -1235,6 +1235,15 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
                     <code class="text-green-400">cargo run --release -- --benchmark --scenario %s%s --duration 3</code>
                 </div>
             </div>
+            
+            <h3 class="text-sm text-gray-400 mb-2 mt-4">🎮 Interactive exploration:</h3>
+            <div class="font-mono text-sm space-y-2">
+                <div class="flex items-center">
+                    <span class="text-gray-500 mr-2">$</span>
+                    <code class="text-blue-400">cargo run --release -- --scenario %s%s</code>
+                </div>
+            </div>
+            <p class="text-xs text-gray-500 mt-2">Controls: WASD to move • Mouse to look • L to cycle LOD • ESC to release mouse</p>
         </div>
         
         <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
@@ -1263,7 +1272,7 @@ func generateScenarioHTML(commit string, scenarioIndex int, benchmarks []Benchma
         <h2 class="text-2xl font-semibold mb-4">Individual Runs</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
 `, scenario.Scenario, scenario.LOD, commit, scenario.Scenario, scenario.LOD, shortCommit,
-   commit, scenario.Scenario, lodParam,
+   commit, scenario.Scenario, lodParam, scenario.Scenario, lodParam,
    scenario.AvgFPS, scenario.MinFPS, scenario.MaxFPS, scenario.FrameTime, scenario.RunCount)
 	
 	// Display each individual run
@@ -1663,8 +1672,12 @@ func generateAggregatedScenarioHTML(db *sql.DB, scenario string, lod string, ben
         </div>
         
         <div class="bg-gray-800 rounded-lg p-4 mb-6">
-            <h3 class="text-lg font-semibold mb-2">How to reproduce this benchmark:</h3>
-            <code class="text-sm text-green-400 block bg-gray-900 p-3 rounded">cargo run --release -- --benchmark --scenario %s --lod %s --duration 3</code>
+            <h3 class="text-lg font-semibold mb-3">📊 Reproduce this benchmark:</h3>
+            <code class="text-sm text-green-400 block bg-gray-900 p-3 rounded mb-3">cargo run --release -- --benchmark --scenario %s --lod %s --duration 3</code>
+            
+            <h3 class="text-lg font-semibold mb-3 mt-4">🎮 Interactive/Sandbox mode:</h3>
+            <code class="text-sm text-blue-400 block bg-gray-900 p-3 rounded mb-2">cargo run --release -- --scenario %s --lod %s</code>
+            <p class="text-xs text-gray-500 mt-2">Use WASD to move, mouse to look around, L to cycle LOD modes, ESC to release mouse</p>
         </div>
         
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
@@ -1706,7 +1719,7 @@ func generateAggregatedScenarioHTML(db *sql.DB, scenario string, lod string, ben
         <div>
             <h2 class="text-2xl font-bold mb-4">Runs by Commit</h2>
             <div class="space-y-4">`, scenario, lod, scenario, lod, len(scenarioBenchmarks), len(commitGroups),
-		scenario, lod, screenshotHTML, avgFPS, minFPS, maxFPS, len(scenarioBenchmarks), len(commitGroups))
+		scenario, lod, scenario, lod, screenshotHTML, avgFPS, minFPS, maxFPS, len(scenarioBenchmarks), len(commitGroups))
 	
 	// Add commit groups
 	for _, commit := range sortedCommits {
