@@ -160,7 +160,10 @@ struct LODTextures {
 struct ChunkTextureCache {
     textures: HashMap<(i32, i32), wgpu::Texture>, // (chunk_x, chunk_z) -> texture
     texture_views: HashMap<(i32, i32), wgpu::TextureView>,
+    texture_array: Option<wgpu::Texture>, // Array texture for multiple chunks
+    texture_array_view: Option<wgpu::TextureView>,
     texture_size: u32,
+    grid_size: i32, // How many chunks in each direction (e.g., 3x3)
 }
 
 impl ChunkTextureCache {
@@ -168,8 +171,72 @@ impl ChunkTextureCache {
         Self {
             textures: HashMap::new(),
             texture_views: HashMap::new(),
+            texture_array: None,
+            texture_array_view: None,
             texture_size,
+            grid_size: 5, // 5x5 grid = 25 chunks total
         }
+    }
+    
+    // Initialize the texture array for multiple chunks
+    fn initialize_texture_array(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let total_chunks = (self.grid_size * self.grid_size) as u32;
+        
+        // Create 3D texture array
+        let texture_array = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Chunk SDF Array"),
+            size: wgpu::Extent3d {
+                width: self.texture_size,
+                height: self.texture_size,
+                depth_or_array_layers: self.texture_size * total_chunks, // Stack chunks in depth
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        
+        // Generate SDF for each chunk in the grid
+        let half_grid = self.grid_size / 2;
+        for chunk_z in -half_grid..=half_grid {
+            for chunk_x in -half_grid..=half_grid {
+                let chunk_index = ((chunk_z + half_grid) * self.grid_size + (chunk_x + half_grid)) as u32;
+                let sdf_data = Self::generate_chunk_sdf(chunk_x, chunk_z, self.texture_size);
+                
+                // Upload to the appropriate layer in the array
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: &texture_array,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: chunk_index * self.texture_size,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&sdf_data),
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(self.texture_size * std::mem::size_of::<f32>() as u32),
+                        rows_per_image: Some(self.texture_size),
+                    },
+                    wgpu::Extent3d {
+                        width: self.texture_size,
+                        height: self.texture_size,
+                        depth_or_array_layers: self.texture_size,
+                    },
+                );
+                
+                log::info!("Generated SDF for chunk ({}, {}) at index {}", chunk_x, chunk_z, chunk_index);
+            }
+        }
+        
+        let view = texture_array.create_view(&wgpu::TextureViewDescriptor::default());
+        self.texture_array = Some(texture_array);
+        self.texture_array_view = Some(view);
     }
     
     fn get_or_create(&mut self, chunk_x: i32, chunk_z: i32, device: &wgpu::Device, queue: &wgpu::Queue) -> &wgpu::TextureView {
@@ -406,7 +473,7 @@ impl State {
             aa_mode: 0.0,
             chunk_grid_size: 5.0,
             lod_level: 1.0, // Default to near LOD
-            sdf_resolution: 256.0, // Default to main texture resolution
+            sdf_resolution: 64.0, // Using smaller resolution for chunk array
             feature_flags: 0.0, // No features enabled by default
             _padding: [0.0, 0.0, 0.0]
         };
@@ -522,6 +589,18 @@ impl State {
             ],
         });
         
+        // Initialize chunk cache with texture array
+        // Use 64x64x64 per chunk to fit within GPU limits (64 * 25 chunks = 1600 < 2048)
+        let mut chunk_cache = ChunkTextureCache::new(64);
+        chunk_cache.initialize_texture_array(&device, &queue);
+        
+        // Use chunk array texture instead of single SDF texture if available
+        let sdf_view = if let Some(array_view) = &chunk_cache.texture_array_view {
+            array_view
+        } else {
+            &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        
         // Create bind group
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Uniform Bind Group"),
@@ -533,9 +612,7 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(
-                        &sdf_texture.create_view(&wgpu::TextureViewDescriptor::default())
-                    ),
+                    resource: wgpu::BindingResource::TextureView(sdf_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -622,7 +699,7 @@ impl State {
             voxel_texture,
             sdf_sampler,
             lod_textures,
-            chunk_cache: ChunkTextureCache::new(256),  // 256x256x256 per chunk
+            chunk_cache,  // Already initialized above
             camera_pos: if let Some(pos) = &args.camera_pos {
                 Point3::new(pos[0], pos[1], pos[2])
             } else {
@@ -667,15 +744,19 @@ impl State {
     // Helper function to calculate terrain height at a given x,z position
     fn get_terrain_height(x: f32, z: f32) -> f32 {
         // Generate terrain that varies based on chunk coordinates
-        // Add chunk-specific variation to make each chunk unique
         let chunk_x = (x / 256.0).floor();
         let chunk_z = (z / 256.0).floor();
         
-        // Create a unique offset for each chunk
-        let chunk_seed = chunk_x * 7.0 + chunk_z * 13.0;
-        let chunk_offset = (chunk_seed * 0.1).sin() * 10.0;
+        // Keep chunk (0,0) exactly as it was originally
+        let chunk_offset = if chunk_x == 0.0 && chunk_z == 0.0 {
+            0.0  // No offset for original chunk
+        } else {
+            // Create a unique offset for other chunks
+            let chunk_seed = chunk_x * 7.0 + chunk_z * 13.0;
+            (chunk_seed * 0.1).sin() * 10.0
+        };
         
-        32.0 + chunk_offset + // Base height with chunk variation
+        32.0 + chunk_offset + // Base height with chunk variation (except for 0,0)
             8.0 * (x * 0.05).sin() * (z * 0.05).sin() +
             4.0 * (x * 0.1).sin() * (z * 0.1).cos() +
             2.0 * (x * 0.2 + z * 0.15).sin()
@@ -938,9 +1019,12 @@ impl State {
             }
         };
         
-        // Always use 256 since we're always using the main texture
-        // TODO: Implement proper texture switching for different LODs
-        let sdf_resolution = 256.0;
+        // Use the chunk array resolution if available
+        let sdf_resolution = if self.chunk_cache.texture_array.is_some() {
+            self.chunk_cache.texture_size as f32  // Should be 64.0
+        } else {
+            256.0  // Fallback to original resolution
+        };
         
         // Pack feature flags into a single float
         let mut feature_flags = 0.0;

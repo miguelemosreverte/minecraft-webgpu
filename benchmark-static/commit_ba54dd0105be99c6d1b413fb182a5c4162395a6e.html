@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Commit ba54dd0 - Performance Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <div class="mb-8">
+            <div class="flex justify-between items-start mb-4">
+                <a href="overview.html" class="text-blue-400 hover:text-blue-300">← All Commits</a>
+                <div class="flex gap-2">
+                    <a href="../index.html" class="text-blue-400 hover:text-blue-300">Aggregated View</a>
+                    <a href="overview.html" class="text-blue-400 hover:text-blue-300">All Commits</a>
+                </div>
+            </div>
+            <h1 class="text-4xl font-bold mb-2">Commit Details</h1>
+            <p class="font-mono text-xl text-gray-400">ba54dd0105be99c6d1b413fb182a5c4162395a6e</p>
+        </div>
+        
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Avg FPS</h3>
+                <p class="text-2xl font-bold">70.4</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Best FPS</h3>
+                <p class="text-2xl font-bold">70.4</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Unique Scenarios</h3>
+                <p class="text-2xl font-bold">1</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-lg">
+                <h3 class="text-sm text-gray-400 mb-1">Date</h3>
+                <p class="text-lg">2025-08-24</p>
+            </div>
+        </div>
+        
+        <!-- Reproducibility Info -->
+        <div class="bg-gray-800 p-4 rounded-lg mb-6">
+            <h3 class="text-sm text-gray-400 mb-2">Reproduce this commit's benchmarks:</h3>
+            <div class="font-mono text-sm">
+                <span class="text-gray-500">$</span>
+                <code class="text-green-400">git checkout ba54dd0105be99c6d1b413fb182a5c4162395a6e</code>
+            </div>
+        </div>
+        
+        <h2 class="text-2xl font-semibold mb-4">Scenario Performance (Averaged)</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+
+            <a href="scenario_ba54dd0105be99c6d1b413fb182a5c4162395a6e_0.html" class="block bg-gray-800 rounded-lg overflow-hidden hover:bg-gray-700 transition-colors">
+                <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAyAAAAJYCAYAAACadoJwAAArBklEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a++3ge9i7nqqquuuuqqq6666qqrrvrPR+Wqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5rULnqqquuuuqqq6666qqrrvqvQeWqq6666qqrrrrqqquuuuq/BpWrrrrqqquuuuqqq6666qr/GlSuuuqqq6666qqrrrrqqqv+a1C56qqrrrrqqquuuuqqq676r0Hlqquuuuqqq6666qqrrrrqvwaVq6666qqrrrrqqquuuuqq/xpUrrrqqquuuuqqq6666qqr/mtQueqqq6666qqrrrrqqquu+q9B5aqrrrrqqquuuuqqq6666r8Glauuuuqqq6666qqrrrrqqv8aVK666qqrrrrqqquuuuqqq/5r8I/zFwtjD1zXEgAAAABJRU5ErkJggg==" 
+                     alt="chunk-far" 
+                     class="w-full h-48 object-cover rounded-t-lg">
+                <div class="p-4">
+                    <div class="flex justify-between items-start mb-2">
+                        <h3 class="font-semibold text-lg">chunk-far</h3>
+                        
+                    </div>
+                    <div class="text-sm text-gray-400 mb-2">LOD: far</div>
+                    <div class="flex justify-between items-center">
+                        <span class="text-2xl font-bold">70.4</span>
+                        <span class="text-sm text-gray-500">avg FPS</span>
+                    </div>
+                    <div class="text-xs text-gray-500 mt-2">
+                        Frame time: 14.20ms
+                    </div>
+                    <div class="text-xs text-gray-400 mt-1">
+                        Range: 1.0 - 120.0 FPS
+                    </div>
+                </div>
+            </a>
+
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg mb-6">
+            <h2 class="text-xl font-semibold mb-4">Performance Comparison</h2>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="fpsChart"></canvas>
+            </div>
+        </div>
+        
+        <div class="bg-gray-800 p-6 rounded-lg">
+            <h2 class="text-xl font-semibold mb-4">FPS Time Series (Averaged per Scenario)</h2>
+            <div style="min-height: 300px; max-height: 40vh; position: relative;">
+                <canvas id="avgTimeSeriesChart"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // Parse scenarios data
+        const scenarios = [{"avgFPS":70.41400146484375,"avgTimeSeries":[32.363506,101.458466,120,120,120,117.240746,120,113.9455,120,116.13558,120,118.337364,120,120,65.23388,116.71619,110.461624,120,104.75454,120,120,120,120,120,120,120,119.69059,117.093155,115.913475,120,115.810005,120,115.64816,117.72381,120,40.085583,106.831436,34.38188,39.95465,34.360966,61.76986,34.614952,40.268795],"frameTime":14.201720237731934,"lod":"far","maxFPS":120,"minFPS":0.9979395866394043,"runCount":1,"scenario":"chunk-far"}];
+        
+        console.log('Scenarios data:', scenarios);
+        console.log('Number of scenarios:', scenarios.length);
+        
+        // Performance Comparison Chart with Error Bars
+        const perfCanvas = document.getElementById('fpsChart');
+        if (perfCanvas) {
+            try {
+                // Custom plugin for error bars
+                const errorBarPlugin = {
+                    id: 'errorBars',
+                    afterDatasetsDraw(chart) {
+                        const ctx = chart.ctx;
+                        const meta = chart.getDatasetMeta(0);
+                        
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(156, 163, 175, 0.6)';
+                        ctx.lineWidth = 2;
+                        
+                        meta.data.forEach((bar, index) => {
+                            const scenario = scenarios[index];
+                            const x = bar.x;
+                            const yMin = chart.scales.y.getPixelForValue(scenario.minFPS);
+                            const yMax = chart.scales.y.getPixelForValue(scenario.maxFPS);
+                            
+                            // Draw vertical line
+                            ctx.beginPath();
+                            ctx.moveTo(x, yMin);
+                            ctx.lineTo(x, yMax);
+                            ctx.stroke();
+                            
+                            // Draw caps
+                            const capWidth = 10;
+                            ctx.beginPath();
+                            // Bottom cap
+                            ctx.moveTo(x - capWidth, yMin);
+                            ctx.lineTo(x + capWidth, yMin);
+                            // Top cap  
+                            ctx.moveTo(x - capWidth, yMax);
+                            ctx.lineTo(x + capWidth, yMax);
+                            ctx.stroke();
+                        });
+                        
+                        ctx.restore();
+                    }
+                };
+                
+                const perfChart = new Chart(perfCanvas, {
+                    type: 'bar',
+                    data: {
+                        labels: scenarios.map(s => {
+                            if (s.lod === 'default' || s.lod === 'auto') {
+                                return s.scenario;
+                            }
+                            return s.scenario + ' [lod:' + s.lod + ']';
+                        }),
+                        datasets: [{
+                            label: 'Average FPS',
+                            data: scenarios.map(s => s.avgFPS),
+                            backgroundColor: 'rgba(34, 197, 94, 0.7)',
+                            borderColor: 'rgb(34, 197, 94)',
+                            borderWidth: 2
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'right',
+                                labels: { color: 'rgb(209, 213, 219)' }
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    afterLabel: function(context) {
+                                        const scenario = scenarios[context.dataIndex];
+                                        return 'Min: ' + scenario.minFPS.toFixed(1) + ' FPS\n' +
+                                               'Max: ' + scenario.maxFPS.toFixed(1) + ' FPS\n' +
+                                               'Frame Time: ' + scenario.frameTime.toFixed(2) + 'ms\n' +
+                                               'Runs: ' + scenario.runCount;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                ticks: { color: 'rgb(156, 163, 175)' },
+                                grid: { color: 'rgb(55, 65, 81)' }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                max: 130, // Slightly above our 120 FPS cap for padding
+                                ticks: { color: 'rgb(156, 163, 175)' },
+                                grid: { color: 'rgb(55, 65, 81)' },
+                                title: {
+                                    display: true,
+                                    text: 'FPS',
+                                    color: 'rgb(156, 163, 175)'
+                                }
+                            }
+                        }
+                    },
+                    plugins: [errorBarPlugin]
+                });
+                console.log('Performance chart created successfully');
+            } catch (error) {
+                console.error('Error creating performance chart:', error);
+            }
+        } else {
+            console.error('Could not find fpsChart canvas element');
+        }
+        
+        // Averaged Time Series Chart
+        const tsCanvas = document.getElementById('avgTimeSeriesChart');
+        if (tsCanvas) {
+            try {
+                const avgTimeSeriesDatasets = scenarios
+                    .filter(s => s.avgTimeSeries && s.avgTimeSeries.length > 0)
+                    .map((scenario, idx) => ({
+                        label: scenario.lod === 'default' || scenario.lod === 'auto' 
+                            ? scenario.scenario 
+                            : scenario.scenario + ' [lod:' + scenario.lod + ']',
+                        data: scenario.avgTimeSeries.map((fps, i) => ({ x: i * 0.1, y: fps })),
+                        borderColor: [
+                            'rgb(34, 197, 94)',
+                            'rgb(59, 130, 246)',
+                            'rgb(239, 68, 68)',
+                            'rgb(251, 191, 36)',
+                            'rgb(168, 85, 247)'
+                        ][idx % 5],
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.1
+                    }));
+                
+                console.log('Time series datasets:', avgTimeSeriesDatasets);
+                
+                if (avgTimeSeriesDatasets.length > 0) {
+                    const tsChart = new Chart(tsCanvas, {
+                type: 'line',
+                data: { datasets: avgTimeSeriesDatasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { color: 'rgb(209, 213, 219)' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: (items) => 'Time: ' + items[0].parsed.x.toFixed(1) + 's',
+                                label: (item) => item.dataset.label + ': ' + item.parsed.y.toFixed(1) + ' FPS'
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'FPS',
+                                color: 'rgb(156, 163, 175)'
+                            },
+                            ticks: { color: 'rgb(156, 163, 175)' },
+                            grid: { color: 'rgb(55, 65, 81)' }
+                        }
+                    }
+                }
+            });
+            console.log('Time series chart created successfully');
+                } else {
+                    tsCanvas.parentElement.innerHTML += 
+                        '<p class="text-gray-500 text-center mt-4">No time series data available</p>';
+                }
+            } catch (error) {
+                console.error('Error creating time series chart:', error);
+            }
+        } else {
+            console.error('Could not find avgTimeSeriesChart canvas element');
+        }
+    </script>
+</body>
+</html>
