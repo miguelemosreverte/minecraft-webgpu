@@ -190,7 +190,7 @@ impl ChunkTextureCache {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D3,
                 format: wgpu::TextureFormat::R32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
             
@@ -1109,22 +1109,73 @@ impl State {
             }
         }
         
-        // For now, still render just chunk (0,0) to test
-        // TODO: Implement proper multi-chunk rendering
-        let chunk_x = 0;
-        let chunk_z = 0;
-        let chunk_key = (chunk_x, chunk_z);
-        
-        // Make sure chunk (0,0) exists
-        if !self.chunk_cache.texture_views.contains_key(&chunk_key) {
-            self.chunk_cache.create_chunk_texture(chunk_x, chunk_z, &self.device, &self.queue);
+        // Debug output (only print occasionally to avoid spam)
+        if self.frame_count % 60 == 0 {
+            println!("Rendering {} chunks around camera chunk ({}, {})", 
+                     chunks_to_render.len(), camera_chunk_x, camera_chunk_z);
         }
         
-        let chunk_texture_view = &self.chunk_cache.texture_views[&chunk_key];
+        // Create a combined 3D texture for all chunks (3x3 grid = 768x256x768)
+        let combined_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Combined Chunks SDF"),
+            size: wgpu::Extent3d {
+                width: 768,  // 3 chunks * 256
+                height: 256,
+                depth_or_array_layers: 768,  // 3 chunks * 256
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         
-        // Create a bind group for this chunk
-        let chunk_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Chunk (0,0) Bind Group"),
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Texture Copy Encoder"),
+        });
+        
+        // Copy each chunk's texture into the combined texture at the correct offset
+        for (chunk_x, chunk_z) in &chunks_to_render {
+            let chunk_key = (*chunk_x, *chunk_z);
+            if let Some(chunk_texture) = self.chunk_cache.textures.get(&chunk_key) {
+                // Calculate position in the combined texture
+                // Map chunk coordinates to texture space (center chunk is at 1,1 in 0-2 range)
+                let rel_x = (*chunk_x - camera_chunk_x + 1) as u32;
+                let rel_z = (*chunk_z - camera_chunk_z + 1) as u32;
+                
+                encoder.copy_texture_to_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: chunk_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::ImageCopyTexture {
+                        texture: &combined_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: rel_x * 256,
+                            y: 0,
+                            z: rel_z * 256,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: 256,
+                        height: 256,
+                        depth_or_array_layers: 256,
+                    },
+                );
+            }
+        }
+        
+        self.queue.submit(std::iter::once(encoder.finish()));
+        
+        // Create bind group with the combined texture
+        let combined_texture_view = combined_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let combined_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Combined Chunks Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -1133,7 +1184,7 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(chunk_texture_view),
+                    resource: wgpu::BindingResource::TextureView(&combined_texture_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -1148,11 +1199,13 @@ impl State {
             ],
         });
         
-        // Update uniforms with chunk offset
+        // Update uniforms with the center chunk offset for the combined texture
         let uniforms = self.get_current_uniforms();
         let mut chunk_uniforms = uniforms;
-        chunk_uniforms.chunk_offset_x = chunk_x as f32 * 256.0;
-        chunk_uniforms.chunk_offset_z = chunk_z as f32 * 256.0;
+        // The combined texture represents a 3x3 grid centered at camera chunk
+        // So the "origin" of the combined texture is at (camera_chunk - 1) * 256
+        chunk_uniforms.chunk_offset_x = (camera_chunk_x - 1) as f32 * 256.0;
+        chunk_uniforms.chunk_offset_z = (camera_chunk_z - 1) as f32 * 256.0;
         
         self.queue.write_buffer(
             &self.uniform_buffer,
@@ -1186,7 +1239,7 @@ impl State {
             });
             
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &chunk_bind_group, &[]);
+            render_pass.set_bind_group(0, &combined_bind_group, &[]);
             render_pass.draw(0..4, 0..1);
         }
         

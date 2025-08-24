@@ -38,35 +38,36 @@ struct PerformanceStats {
 const WORLD_SIZE: i32 = 256;
 const VOXEL_SIZE: f32 = 1.0;
 
-// Sample SDF for the current chunk only
+// Sample SDF from the combined 3x3 chunk texture
 fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
-    // This chunk's position in world space (chunk 0,0 for now)
+    // The combined texture represents a 3x3 grid of chunks
+    // Each chunk is 256 units, so the total texture covers 768x256x768 world units
     let chunk_size = f32(WORLD_SIZE) * VOXEL_SIZE;
-    let chunk_offset = vec3<f32>(uniforms.chunk_offset_x, 0.0, uniforms.chunk_offset_z);
+    let combined_size = chunk_size * 3.0; // 768 units for 3 chunks
     
-    // Convert from world position to local chunk position
-    let local_pos = pos - chunk_offset;
+    // The texture origin is at (camera_chunk - 1) * 256 in world space
+    let texture_origin = vec3<f32>(uniforms.chunk_offset_x, 0.0, uniforms.chunk_offset_z);
     
-    // For positions outside chunk bounds, return large distance
-    if (local_pos.x < 0.0 || local_pos.x >= chunk_size ||
+    // Convert from world position to texture-local position
+    let local_pos = pos - texture_origin;
+    
+    // Check if position is within the combined texture bounds
+    if (local_pos.x < 0.0 || local_pos.x >= combined_size ||
         local_pos.y < 0.0 || local_pos.y >= chunk_size ||
-        local_pos.z < 0.0 || local_pos.z >= chunk_size) {
+        local_pos.z < 0.0 || local_pos.z >= combined_size) {
         return 100.0;
     }
     
-    // Normalize to texture coordinates [0, 1]
-    let normalized_pos = local_pos / chunk_size;
+    // Normalize to texture coordinates [0, 1] for the combined texture
+    let normalized_pos = local_pos / vec3<f32>(combined_size, chunk_size, combined_size);
     
-    // Use dynamic SDF resolution from uniforms (256)
-    let sdf_res = uniforms.sdf_resolution;
-    
-    // Convert to texture coordinates
-    let tex_coords = normalized_pos * vec3<f32>(sdf_res - 1.0);
+    // The combined texture is 768x256x768
+    let tex_coords = normalized_pos * vec3<f32>(767.0, 255.0, 767.0);
     
     if (use_smooth) {
         // Trilinear interpolation for smooth surfaces
         let coord0 = vec3<i32>(floor(tex_coords));
-        let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(i32(sdf_res) - 1));
+        let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(767, 255, 767));
         let frac = fract(tex_coords);
         
         // Sample 8 corners for trilinear interpolation
@@ -90,7 +91,7 @@ fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
     } else {
         // Nearest neighbor for sharp corners
         let coord = vec3<i32>(round(tex_coords));
-        let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(i32(sdf_res) - 1));
+        let clamped_coord = clamp(coord, vec3<i32>(0), vec3<i32>(767, 255, 767));
         return textureLoad(sdf_data, clamped_coord, 0).r;
     }
 }
