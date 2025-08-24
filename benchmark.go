@@ -1718,18 +1718,78 @@ func generateAggregatedScenarioHTML(db *sql.DB, scenario string, lod string, ben
 		
 		timestamp := time.Unix(runs[0].Timestamp, 0).Format("2006-01-02 15:04:05")
 		
+		// Find the scenario index for this specific scenario in this commit
+		// Group benchmarks by scenario for this commit to find the index
+		scenarioIndex := -1
+		var commitScenarios []string
+		scenarioSeen := make(map[string]bool)
+		
+		for _, b := range benchmarks {
+			if b.Commit == commit {
+				key := fmt.Sprintf("%s_%s", b.Scenario, b.LOD)
+				if !scenarioSeen[key] {
+					scenarioSeen[key] = true
+					commitScenarios = append(commitScenarios, key)
+				}
+			}
+		}
+		
+		targetKey := fmt.Sprintf("%s_%s", scenario, lod)
+		for i, key := range commitScenarios {
+			if key == targetKey {
+				scenarioIndex = i
+				break
+			}
+		}
+		
+		// Get screenshots for thumbnail display
+		var thumbnailHTML string
+		if runs[0].Screenshot != "" {
+			// Load additional screenshots if available
+			var allScreenshots []string
+			if db != nil {
+				additionalScreenshots := loadAdditionalScreenshots(db, runs[0].ID)
+				allScreenshots = append([]string{runs[0].Screenshot}, additionalScreenshots...)
+			} else {
+				allScreenshots = []string{runs[0].Screenshot}
+			}
+			
+			// Create thumbnail grid (show up to 3 screenshots)
+			thumbnailHTML = `<div class="flex gap-2 mb-4">`
+			maxThumbnails := 3
+			if len(allScreenshots) < maxThumbnails {
+				maxThumbnails = len(allScreenshots)
+			}
+			
+			for i := 0; i < maxThumbnails; i++ {
+				thumbnailHTML += fmt.Sprintf(`
+					<img src="data:image/png;base64,%s" 
+						 alt="Screenshot %d" 
+						 class="w-24 h-16 object-cover rounded">`, allScreenshots[i], i+1)
+			}
+			
+			if len(allScreenshots) > 3 {
+				thumbnailHTML += fmt.Sprintf(`
+					<div class="w-24 h-16 bg-gray-700 rounded flex items-center justify-center text-sm text-gray-400">
+						+%d more
+					</div>`, len(allScreenshots)-3)
+			}
+			thumbnailHTML += `</div>`
+		}
+		
 		html += fmt.Sprintf(`
-                <div class="bg-gray-800 rounded-lg p-6">
+                <div class="bg-gray-800 rounded-lg p-6 hover:bg-gray-750 transition-colors">
+                    %s
                     <div class="flex justify-between items-start mb-4">
                         <div>
-                            <a href="commit_%s.html" class="font-mono text-lg text-blue-400 hover:text-blue-300">%s</a>
+                            <a href="scenario_%s_%d.html" class="font-mono text-lg text-blue-400 hover:text-blue-300">%s</a>
                             <p class="text-sm text-gray-400 mt-1">%s | %d run(s)</p>
                         </div>
                         <div class="text-right">
                             <div class="text-2xl font-bold">%.1f FPS</div>
                             <div class="text-sm text-gray-500">average</div>
                         </div>
-                    </div>`, commit, shortCommit, timestamp, len(runs), runs[0].AvgFPS)
+                    </div>`, thumbnailHTML, commit, scenarioIndex, shortCommit, timestamp, len(runs), runs[0].AvgFPS)
 		
 		// Add individual runs if more than one
 		if len(runs) > 1 {
