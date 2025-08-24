@@ -561,7 +561,16 @@ impl State {
     
     // Helper function to calculate terrain height at a given x,z position
     fn get_terrain_height(x: f32, z: f32) -> f32 {
-        32.0 + // Base height
+        // Generate terrain that varies based on chunk coordinates
+        // Add chunk-specific variation to make each chunk unique
+        let chunk_x = (x / 256.0).floor();
+        let chunk_z = (z / 256.0).floor();
+        
+        // Create a unique offset for each chunk
+        let chunk_seed = chunk_x * 7.0 + chunk_z * 13.0;
+        let chunk_offset = (chunk_seed * 0.1).sin() * 10.0;
+        
+        32.0 + chunk_offset + // Base height with chunk variation
             8.0 * (x * 0.05).sin() * (z * 0.05).sin() +
             4.0 * (x * 0.1).sin() * (z * 0.1).cos() +
             2.0 * (x * 0.2 + z * 0.15).sin()
