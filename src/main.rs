@@ -685,7 +685,7 @@ impl State {
             forced_lod: args.lod,
             current_render_mode: args.render_mode.unwrap_or(0.0),
             save_screenshots: args.save_screenshots,
-            lock_camera: args.lock_camera,
+            lock_camera: args.lock_camera || args.camera_pos.is_some() || args.camera_rot.is_some(),
             enable_ambient_occlusion: args.features.iter().any(|f| f == "ambient-occlusion"),
             enable_soft_shadows: args.features.iter().any(|f| f == "soft-shadows"),
             chunk_cache: ChunkTextureCache::new(),
@@ -1770,10 +1770,15 @@ impl State {
             let camera_positions = self.get_scenario_camera_positions();
             
             // Check if we need to switch camera position for multi-screenshot scenarios
-            if camera_positions.len() > 1 {
+            if camera_positions.len() > 1 && self.benchmark_duration.as_secs() > 0 {
                 // Divide benchmark duration equally among camera positions
                 let duration_per_camera = self.benchmark_duration / camera_positions.len() as u32;
-                let current_camera_index = (elapsed.as_secs() / duration_per_camera.as_secs()) as usize;
+                let current_camera_index = if duration_per_camera.as_secs() > 0 {
+                    (elapsed.as_secs() / duration_per_camera.as_secs()) as usize
+                } else {
+                    // For very short durations, use milliseconds
+                    (elapsed.as_millis() as usize * camera_positions.len()) / self.benchmark_duration.as_millis() as usize
+                };
                 
                 // Switch camera if needed
                 if current_camera_index != self.benchmark_camera_index && current_camera_index < camera_positions.len() {
@@ -2069,37 +2074,48 @@ impl State {
             Scenario::ChunkNear => {
                 self.forced_lod = Some(LODLevel::Near);
                 self.current_render_mode = 0.0;
-                self.camera_pos = Point3::new(31.1, 114.0, 99.1);
-                self.camera_yaw = 3.355; // ~192.2 degrees in radians
-                self.camera_pitch = 0.991; // ~56.8 degrees in radians
+                if !self.lock_camera {
+                    self.camera_pos = Point3::new(31.1, 114.0, 99.1);
+                    self.camera_yaw = 3.355; // ~192.2 degrees in radians
+                    self.camera_pitch = 0.991; // ~56.8 degrees in radians
+                }
             }
             Scenario::ChunkFar => {
                 self.forced_lod = Some(LODLevel::Far);
                 self.current_render_mode = 0.0;
-                self.camera_pos = Point3::new(31.1, 114.0, 99.1); // Same position as near
-                self.camera_yaw = 3.355; // ~192.2 degrees in radians
-                self.camera_pitch = 0.991; // ~56.8 degrees in radians
+                if !self.lock_camera {
+                    self.camera_pos = Point3::new(31.1, 114.0, 99.1); // Same position as near
+                    self.camera_yaw = 3.355; // ~192.2 degrees in radians
+                    self.camera_pitch = 0.991; // ~56.8 degrees in radians
+                }
             }
             Scenario::SDF => {
                 self.forced_lod = None;
                 self.current_render_mode = 1.0; // SDF mode
-                self.camera_pos = Point3::new(31.1, 114.0, 99.1);
-                self.camera_yaw = 3.355; // Same as chunk scenarios
-                self.camera_pitch = 0.991; // Same as chunk scenarios
+                if !self.lock_camera {
+                    self.camera_pos = Point3::new(31.1, 114.0, 99.1);
+                    self.camera_yaw = 3.355; // Same as chunk scenarios
+                    self.camera_pitch = 0.991; // Same as chunk scenarios
+                }
             }
             Scenario::MultiChunk => {
                 self.forced_lod = Some(LODLevel::Auto);
                 self.current_render_mode = 0.0;
-                self.camera_pos = Point3::new(64.0, 80.0, 64.0);
-                self.camera_yaw = 0.0;
-                self.camera_pitch = -0.4;
+                // Only set default camera if not overridden by command line
+                if !self.lock_camera {
+                    self.camera_pos = Point3::new(64.0, 80.0, 64.0);
+                    self.camera_yaw = 0.0;
+                    self.camera_pitch = -0.4;
+                }
             }
             Scenario::StressTest => {
                 self.forced_lod = Some(LODLevel::Auto);
                 self.current_render_mode = 0.0;
-                self.camera_pos = Point3::new(256.0, 192.0, 256.0);
-                self.camera_yaw = 0.785;
-                self.camera_pitch = -0.785;
+                if !self.lock_camera {
+                    self.camera_pos = Point3::new(256.0, 192.0, 256.0);
+                    self.camera_yaw = 0.785;
+                    self.camera_pitch = -0.785;
+                }
             }
         }
     }

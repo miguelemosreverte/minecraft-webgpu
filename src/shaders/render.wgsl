@@ -55,9 +55,17 @@ fn sample_sdf_chunk(pos: vec3<f32>, use_smooth: bool) -> f32 {
     if (local_pos.x < 0.0 || local_pos.x >= combined_size ||
         local_pos.y < 0.0 || local_pos.y >= chunk_size ||
         local_pos.z < 0.0 || local_pos.z >= combined_size) {
-        // Return positive value (empty space) for out-of-bounds
-        // This prevents rendering walls at chunk boundaries
-        return 5.0;
+        // For out-of-bounds positions, return distance to nearest boundary
+        // This creates a smooth transition at chunk boundaries
+        let dist_to_boundary = min(
+            min(
+                max(-local_pos.x, local_pos.x - combined_size),
+                max(-local_pos.z, local_pos.z - combined_size)
+            ),
+            max(-local_pos.y, local_pos.y - chunk_size)
+        );
+        // Return positive distance (empty space) that increases as we move away
+        return max(1.0, abs(dist_to_boundary));
     }
     
     // Normalize to texture coordinates [0, 1] for the combined texture
