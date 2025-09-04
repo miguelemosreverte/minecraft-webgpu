@@ -1,1 +1,25 @@
 /target
+
+# Database files
+perfmon.db
+perfmon.db.backup*
+*.db
+*.db.backup*
+
+# Screenshots and images
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+
+# Benchmark results
+benchmark-static/commit_*.html
+benchmark-static/scenario_*.html
+
+# Test outputs
+screenshot_*
+chunk_*
+sdf_*
+multi_chunk_*
+test_*
